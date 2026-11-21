@@ -33,6 +33,9 @@ COPY --from=builder /app/sql ./sql
 
 EXPOSE 8089
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://localhost:8089/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
 USER node
 
 CMD ["node", "dist/index.js"]

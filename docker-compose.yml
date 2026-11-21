@@ -4,16 +4,16 @@ services:
     container_name: m9-postgres
     restart: always
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: m9_reservas
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-m9_reservas}
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./sql/01_init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d m9_reservas"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-m9_reservas}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -52,23 +52,39 @@ services:
     ports:
       - "8089:8089"
     environment:
-      PORT: 8089
-      NODE_ENV: production
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/m9_reservas
-      REDIS_URL: redis://redis:6379
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-      RABBITMQ_EXCHANGE: reservas.events
-      JWT_SECRET: clave-secreta-desarrollo-compartida-utn-frre-m9
-      JWT_ISSUER: utn-frre-arquitectura
-      JWT_AUDIENCE: utn-frre-ecosistema
-      ANTICIPACION_MINIMA_MINUTOS: 30
-      ANTICIPACION_MAXIMA_DIAS: 30
-      M2_CLIENTES_URL: http://m2-clientes:8082
-      M4_UBICACION_URL: http://m4-ubicacion:8084
-      M5_DESPACHO_URL: http://m5-despacho:8085
-      M7_TARIFAS_URL: http://m7-tarifas:8087
-      M8_NOTIFICACIONES_URL: http://m8-notificaciones:8088
-      USE_EXTERNAL_MOCKS: "false"
+      PORT: ${PORT:-8089}
+      NODE_ENV: ${NODE_ENV:-production}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/m9_reservas}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_TTL_TARIFA_SEGUNDOS: ${REDIS_TTL_TARIFA_SEGUNDOS:-600}
+      REDIS_TTL_RESERVA_SEGUNDOS: ${REDIS_TTL_RESERVA_SEGUNDOS:-60}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-reservas.events}
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://keycloak:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-ds-2026-realm}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-grupo-08}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-http://keycloak:8080/realms/ds-2026-realm}
+      KEYCLOAK_JWKS_URI: ${KEYCLOAK_JWKS_URI:-http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/certs}
+      KEYCLOAK_TOKEN_URI: ${KEYCLOAK_TOKEN_URI:-http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/token}
+      ANTICIPACION_MINIMA_MINUTOS: ${ANTICIPACION_MINIMA_MINUTOS:-30}
+      ANTICIPACION_MAXIMA_DIAS: ${ANTICIPACION_MAXIMA_DIAS:-30}
+      VENTANA_CANCELACION_SIN_CARGO_MINUTOS: ${VENTANA_CANCELACION_SIN_CARGO_MINUTOS:-60}
+      SCHEDULER_INTERVAL_MS: ${SCHEDULER_INTERVAL_MS:-30000}
+      ACTIVACION_VENTANA_MINUTOS: ${ACTIVACION_VENTANA_MINUTOS:-20}
+      RECORDATORIO_VENTANA_MINUTOS: ${RECORDATORIO_VENTANA_MINUTOS:-60}
+      M2_CLIENTES_URL: ${M2_CLIENTES_URL:-http://m2-clientes:8082}
+      M4_UBICACION_URL: ${M4_UBICACION_URL:-http://m4-ubicacion:8084}
+      M5_DESPACHO_URL: ${M5_DESPACHO_URL:-http://m5-despacho:8085}
+      M7_TARIFAS_URL: ${M7_TARIFAS_URL:-http://m7-tarifas:8087}
+      M8_NOTIFICACIONES_URL: ${M8_NOTIFICACIONES_URL:-http://m8-notificaciones:8088}
+      USE_EXTERNAL_MOCKS: ${USE_EXTERNAL_MOCKS:-false}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8089/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
       db:
         condition: service_healthy

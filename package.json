@@ -1,7 +1,7 @@
 {
   "name": "m9-reservas-viajes",
   "version": "1.0.0",
-  "description": "Módulo 9 (M9 - Reservas de Viajes) - UTN FRRe TP1 - Grupo 8",
+  "description": "Módulo 9 (M9 - Reservas de Viajes) - UTN FRRe TP1/TP2 - Grupo 8",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
