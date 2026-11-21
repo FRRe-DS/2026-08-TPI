@@ -2,7 +2,6 @@ import { Request, Response } from 'express';
 import { db } from '../config/database';
 import { redisClient } from '../config/redis';
 import { rabbitClient } from '../config/rabbitmq';
-import { AppError } from '../types/problem';
 
 export const healthCheck = async (_req: Request, res: Response): Promise<void> => {
   try {

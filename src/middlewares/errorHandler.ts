@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../types/problem';
+import { logger } from '../config/logger';
 
 export const errorHandler = (
   err: Error,
@@ -53,7 +54,12 @@ export const errorHandler = (
   }
 
   // 4. Errores inesperados del servidor (500)
-  console.error('[Error no controlado]:', err);
+  logger.error('Error no controlado en solicitud HTTP', {
+    requestId: req.id,
+    method: req.method,
+    path: req.originalUrl,
+    error: err.message
+  });
   res.status(500).json({
     codigo: 'ERROR_INTERNO',
     mensaje: 'Ocurrió un error inesperado en el servidor',

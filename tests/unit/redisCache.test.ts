@@ -40,7 +40,7 @@ describe('Redis Cache Layer (RNF-11)', () => {
     expect(res1.tarifa_estimada).toBeGreaterThan(0);
 
     // Modificamos manualmente la caché para comprobar que la segunda llamada lee de la caché
-    const cacheKey = `cache:m7:tarifa:${data.tipo_vehiculo}:${data.distancia_km}:${data.tiempo_estimado_min}:${data.fecha_hora}`;
+    const cacheKey = M7Client.buildTarifaCacheKey(data);
     await redisClient.set(
       cacheKey,
       JSON.stringify({ ...res1, tarifa_estimada: 999999, condiciones: 'Cache Hit Test' }),

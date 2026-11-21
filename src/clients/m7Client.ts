@@ -34,11 +34,25 @@ export interface M7ProcesarCancelacionResponse {
 }
 
 export class M7Client {
+  /**
+   * Construye una clave de caché normalizada por franja horaria (hora UTC) y distancia redondeada
+   * para maximizar cache hits en Redis (RNF-11).
+   */
+  public static buildTarifaCacheKey(data: M7EstimarTarifaRequest): string {
+    const fecha = new Date(data.fecha_hora);
+    const franjaHoraria = !isNaN(fecha.getTime())
+      ? fecha.toISOString().slice(0, 13) // YYYY-MM-DDTHH
+      : data.fecha_hora;
+    const distRedondeada = Math.round(data.distancia_km * 10) / 10;
+    const tiempoRedondeado = Math.round(data.tiempo_estimado_min);
+    return `cache:m7:tarifa:${data.tipo_vehiculo}:${distRedondeada}:${tiempoRedondeado}:${franjaHoraria}`;
+  }
+
   public static async estimarTarifa(
     data: M7EstimarTarifaRequest,
     requestId?: string
   ): Promise<M7EstimarTarifaResponse> {
-    const cacheKey = `cache:m7:tarifa:${data.tipo_vehiculo}:${data.distancia_km}:${data.tiempo_estimado_min}:${data.fecha_hora}`;
+    const cacheKey = this.buildTarifaCacheKey(data);
     try {
       const cached = await redisClient.get(cacheKey);
       if (cached) {
