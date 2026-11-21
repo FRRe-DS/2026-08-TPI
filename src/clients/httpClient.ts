@@ -92,10 +92,11 @@ export class HttpClient {
     const maxRetries = options.retries ?? (method === 'GET' ? 1 : 0);
     const retryBaseDelayMs = options.retryBaseDelayMs ?? this.DEFAULT_RETRY_BASE_DELAY_MS;
 
+    const serviceToken = await getServiceToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json, application/problem+json',
-      Authorization: `Bearer ${getServiceToken()}`,
+      Authorization: `Bearer ${serviceToken}`,
       ...(options.requestId ? { 'X-Request-Id': options.requestId } : {}),
       ...(options.headers || {})
     };
@@ -115,8 +116,6 @@ export class HttpClient {
           signal: controller.signal
         });
 
-        clearTimeout(timeoutId);
-
         if (!response.ok) {
           let errorBody: unknown;
           try {
@@ -132,7 +131,6 @@ export class HttpClient {
 
         return (await response.json()) as T;
       } catch (err: unknown) {
-        clearTimeout(timeoutId);
         lastError = err as Error;
 
         // Si es un abort (timeout), personalizar mensaje
@@ -151,6 +149,8 @@ export class HttpClient {
           continue;
         }
         break;
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 

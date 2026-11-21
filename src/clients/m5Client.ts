@@ -41,6 +41,14 @@ export class M5Client {
       });
       return response;
     } catch (err: unknown) {
+      const status = (err as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        throw new AppError({
+          status,
+          title: 'Solicitud rechazada por M5',
+          detail: `El Módulo de Despacho (M5) rechazó la solicitud: ${(err as Error).message}`
+        });
+      }
       throw new AppError({
         status: 503,
         title: 'Dependencia no disponible',

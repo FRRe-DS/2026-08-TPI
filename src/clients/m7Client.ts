@@ -60,6 +60,14 @@ export class M7Client {
           requestId
         });
       } catch (err: unknown) {
+        const status = (err as { status?: number }).status;
+        if (status && status >= 400 && status < 500) {
+          throw new AppError({
+            status,
+            title: 'Solicitud rechazada por M7',
+            detail: `El Módulo de Tarifas (M7) rechazó la solicitud: ${(err as Error).message}`
+          });
+        }
         throw new AppError({
           status: 503,
           title: 'Dependencia no disponible',
@@ -94,6 +102,14 @@ export class M7Client {
       });
       return response;
     } catch (err: unknown) {
+      const status = (err as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        throw new AppError({
+          status,
+          title: 'Cancelación rechazada por M7',
+          detail: `El Módulo de Tarifas (M7) rechazó la cancelación: ${(err as Error).message}`
+        });
+      }
       throw new AppError({
         status: 503,
         title: 'Dependencia no disponible',
