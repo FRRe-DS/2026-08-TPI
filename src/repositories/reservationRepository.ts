@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { db } from '../config/database';
+import { db, shouldUseInMemoryFallback, mapDatabaseError } from '../config/database';
 import {
   ReservaDTO,
   ReservaEntity,
@@ -7,6 +7,30 @@ import {
   TipoVehiculo,
   EstadoReserva
 } from '../types/reservation';
+
+export type ReservaUpdateFields = Partial<{
+  origen_direccion: string;
+  origen_latitud: number;
+  origen_longitud: number;
+  origen_alias: string | null;
+  origen_piso: string | null;
+  origen_indicaciones: string | null;
+  destino_direccion: string;
+  destino_latitud: number;
+  destino_longitud: number;
+  destino_alias: string | null;
+  destino_piso: string | null;
+  destino_indicaciones: string | null;
+  tipo_vehiculo: TipoVehiculo;
+  fecha_hora: Date | string;
+  zona_horaria: string;
+  estado: EstadoReserva;
+  tarifa_estimada: number | null;
+  condiciones_tarifa: string | null;
+  solicitud_despacho_id: string | null;
+  recordatorio_enviado_en: Date | null;
+  motivo_cancelacion: string | null;
+}>;
 
 export class ReservationRepository {
   private static inMemoryReservas: Map<string, ReservaEntity> = new Map();
@@ -66,8 +90,10 @@ export class ReservationRepository {
         ]
       );
       return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const now = new Date();
       const entity: ReservaEntity = {
         id,
@@ -93,6 +119,7 @@ export class ReservationRepository {
         moneda: data.moneda,
         condiciones_tarifa: data.condicionesTarifa,
         solicitud_despacho_id: null,
+        recordatorio_enviado_en: null,
         motivo_cancelacion: null,
         creado_en: now,
         actualizado_en: now
@@ -107,7 +134,10 @@ export class ReservationRepository {
       const res = await db.query('SELECT * FROM reservas WHERE id = $1', [id]);
       if (res.rows.length === 0) return null;
       return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
-    } catch {
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const entity = this.inMemoryReservas.get(id);
       return entity ? this.mapEntityToDTO(entity) : null;
     }
@@ -118,7 +148,10 @@ export class ReservationRepository {
       const res = await db.query('SELECT * FROM reservas WHERE clave_idempotencia = $1', [clave]);
       if (res.rows.length === 0) return null;
       return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
-    } catch {
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       for (const entity of this.inMemoryReservas.values()) {
         if (entity.clave_idempotencia === clave) {
           return this.mapEntityToDTO(entity);
@@ -135,7 +168,10 @@ export class ReservationRepository {
         [clienteId]
       );
       return res.rows.map((row) => this.mapEntityToDTO(this.mapRowToEntity(row)));
-    } catch {
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const list: ReservaEntity[] = [];
       for (const entity of this.inMemoryReservas.values()) {
         if (entity.cliente_id === clienteId) {
@@ -150,35 +186,14 @@ export class ReservationRepository {
 
   public static async actualizar(
     id: string,
-    updates: Partial<{
-      origen_direccion: string;
-      origen_latitud: number;
-      origen_longitud: number;
-      origen_alias: string | null;
-      origen_piso: string | null;
-      origen_indicaciones: string | null;
-      destino_direccion: string;
-      destino_latitud: number;
-      destino_longitud: number;
-      destino_alias: string | null;
-      destino_piso: string | null;
-      destino_indicaciones: string | null;
-      tipo_vehiculo: TipoVehiculo;
-      fecha_hora: Date | string;
-      zona_horaria: string;
-      estado: EstadoReserva;
-      tarifa_estimada: number | null;
-      condiciones_tarifa: string | null;
-      solicitud_despacho_id: string | null;
-      motivo_cancelacion: string | null;
-    }>
+    updates: ReservaUpdateFields
   ): Promise<ReservaDTO | null> {
     const fields = Object.keys(updates);
     if (fields.length === 0) return this.obtenerPorId(id);
 
     try {
       const setClauses = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
-      const values = fields.map((f) => (updates as any)[f]);
+      const values = fields.map((f) => (updates as Record<string, unknown>)[f]);
 
       const res = await db.query(
         `UPDATE reservas SET ${setClauses}, actualizado_en = NOW() WHERE id = $1 RETURNING *`,
@@ -186,10 +201,13 @@ export class ReservationRepository {
       );
       if (res.rows.length === 0) return null;
       return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
-    } catch {
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const entity = this.inMemoryReservas.get(id);
       if (!entity) return null;
-      
+
       const updatedEntity: ReservaEntity = {
         ...entity,
         ...updates,
@@ -201,19 +219,91 @@ export class ReservationRepository {
     }
   }
 
+  /**
+   * UPDATE atómico condicional para prevenir race conditions (RNF-08).
+   * Retorna null si la reserva no existe o ya no cumple las precondiciones de estado/despacho.
+   */
+  public static async actualizarCondicional(
+    id: string,
+    conditions: {
+      estadosPermitidos?: EstadoReserva[];
+      sinDespacho?: boolean;
+    },
+    updates: ReservaUpdateFields
+  ): Promise<ReservaDTO | null> {
+    const fields = Object.keys(updates);
+    if (fields.length === 0) return this.obtenerPorId(id);
+
+    try {
+      const params: unknown[] = [id];
+      const setClauses = fields.map((f) => {
+        params.push((updates as Record<string, unknown>)[f]);
+        return `${f} = $${params.length}`;
+      });
+
+      const whereClauses: string[] = ['id = $1'];
+      if (conditions.estadosPermitidos && conditions.estadosPermitidos.length > 0) {
+        params.push(conditions.estadosPermitidos);
+        whereClauses.push(`estado = ANY($${params.length}::text[])`);
+      }
+      if (conditions.sinDespacho) {
+        whereClauses.push('solicitud_despacho_id IS NULL');
+      }
+
+      const res = await db.query(
+        `UPDATE reservas SET ${setClauses.join(', ')}, actualizado_en = NOW() WHERE ${whereClauses.join(' AND ')} RETURNING *`,
+        params
+      );
+      if (res.rows.length === 0) return null;
+      return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
+      const entity = this.inMemoryReservas.get(id);
+      if (!entity) return null;
+
+      if (
+        conditions.estadosPermitidos &&
+        conditions.estadosPermitidos.length > 0 &&
+        !conditions.estadosPermitidos.includes(entity.estado)
+      ) {
+        return null;
+      }
+      if (conditions.sinDespacho && entity.solicitud_despacho_id) {
+        return null;
+      }
+
+      const updatedEntity: ReservaEntity = {
+        ...entity,
+        ...updates,
+        fecha_hora: updates.fecha_hora ? new Date(updates.fecha_hora) : entity.fecha_hora,
+        actualizado_en: new Date()
+      };
+      this.inMemoryReservas.set(id, updatedEntity);
+      return this.mapEntityToDTO(updatedEntity);
+    }
+  }
+
+  /**
+   * RF-9.9: Busca reservas CONFIRMADA vigentes (no expiradas) dentro de la ventana de activación.
+   */
   public static async obtenerPendientesDeActivacion(ventanaMinutos: number = 20): Promise<ReservaDTO[]> {
     try {
       const res = await db.query(
         `SELECT * FROM reservas
          WHERE estado = 'CONFIRMADA'
            AND solicitud_despacho_id IS NULL
+           AND fecha_hora > NOW()
            AND fecha_hora <= NOW() + ($1 || ' minutes')::INTERVAL
          ORDER BY fecha_hora ASC`,
         [ventanaMinutos]
       );
       return res.rows.map((row) => this.mapEntityToDTO(this.mapRowToEntity(row)));
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const now = new Date();
       const limite = new Date(now.getTime() + ventanaMinutos * 60 * 1000);
       const list: ReservaEntity[] = [];
@@ -221,7 +311,113 @@ export class ReservationRepository {
         if (
           entity.estado === 'CONFIRMADA' &&
           !entity.solicitud_despacho_id &&
+          entity.fecha_hora > now &&
           entity.fecha_hora <= limite
+        ) {
+          list.push(entity);
+        }
+      }
+      return list
+        .sort((a, b) => a.fecha_hora.getTime() - b.fecha_hora.getTime())
+        .map((e) => this.mapEntityToDTO(e));
+    }
+  }
+
+  /**
+   * RF-9.8: Busca reservas CONFIRMADA dentro de la ventana de recordatorio que aún no fueron notificadas.
+   */
+  public static async obtenerPendientesDeRecordatorio(ventanaMinutos: number = 60): Promise<ReservaDTO[]> {
+    try {
+      const res = await db.query(
+        `SELECT * FROM reservas
+         WHERE estado = 'CONFIRMADA'
+           AND recordatorio_enviado_en IS NULL
+           AND fecha_hora > NOW()
+           AND fecha_hora <= NOW() + ($1 || ' minutes')::INTERVAL
+         ORDER BY fecha_hora ASC`,
+        [ventanaMinutos]
+      );
+      return res.rows.map((row) => this.mapEntityToDTO(this.mapRowToEntity(row)));
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
+      const now = new Date();
+      const limite = new Date(now.getTime() + ventanaMinutos * 60 * 1000);
+      const list: ReservaEntity[] = [];
+      for (const entity of this.inMemoryReservas.values()) {
+        if (
+          entity.estado === 'CONFIRMADA' &&
+          !entity.recordatorio_enviado_en &&
+          entity.fecha_hora > now &&
+          entity.fecha_hora <= limite
+        ) {
+          list.push(entity);
+        }
+      }
+      return list
+        .sort((a, b) => a.fecha_hora.getTime() - b.fecha_hora.getTime())
+        .map((e) => this.mapEntityToDTO(e));
+    }
+  }
+
+  /**
+   * RF-9.8: Marca atómicamente que el recordatorio fue enviado para evitar duplicados.
+   */
+  public static async marcarRecordatorioEnviado(id: string): Promise<ReservaDTO | null> {
+    try {
+      const res = await db.query(
+        `UPDATE reservas
+         SET recordatorio_enviado_en = NOW(), actualizado_en = NOW()
+         WHERE id = $1 AND estado = 'CONFIRMADA' AND recordatorio_enviado_en IS NULL
+         RETURNING *`,
+        [id]
+      );
+      if (res.rows.length === 0) return null;
+      return this.mapEntityToDTO(this.mapRowToEntity(res.rows[0]));
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
+      const entity = this.inMemoryReservas.get(id);
+      if (!entity || entity.estado !== 'CONFIRMADA' || entity.recordatorio_enviado_en) {
+        return null;
+      }
+      const now = new Date();
+      const updated: ReservaEntity = {
+        ...entity,
+        recordatorio_enviado_en: now,
+        actualizado_en: now
+      };
+      this.inMemoryReservas.set(id, updated);
+      return this.mapEntityToDTO(updated);
+    }
+  }
+
+  /**
+   * RF-9.11: Busca reservas PENDIENTE o CONFIRMADA sin despacho cuya fecha_hora ya expiró.
+   */
+  public static async obtenerVencidasParaExpirar(): Promise<ReservaDTO[]> {
+    try {
+      const res = await db.query(
+        `SELECT * FROM reservas
+         WHERE estado IN ('PENDIENTE', 'CONFIRMADA')
+           AND solicitud_despacho_id IS NULL
+           AND fecha_hora <= NOW()
+         ORDER BY fecha_hora ASC`
+      );
+      return res.rows.map((row) => this.mapEntityToDTO(this.mapRowToEntity(row)));
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
+      const now = new Date();
+      const list: ReservaEntity[] = [];
+      for (const entity of this.inMemoryReservas.values()) {
+        if (
+          (entity.estado === 'PENDIENTE' || entity.estado === 'CONFIRMADA') &&
+          !entity.solicitud_despacho_id &&
+          entity.fecha_hora <= now
         ) {
           list.push(entity);
         }
@@ -261,6 +457,7 @@ export class ReservationRepository {
       moneda: row.moneda,
       condiciones_tarifa: row.condiciones_tarifa,
       solicitud_despacho_id: row.solicitud_despacho_id,
+      recordatorio_enviado_en: row.recordatorio_enviado_en ? new Date(row.recordatorio_enviado_en) : null,
       motivo_cancelacion: row.motivo_cancelacion,
       creado_en: new Date(row.creado_en),
       actualizado_en: new Date(row.actualizado_en)
@@ -296,6 +493,9 @@ export class ReservationRepository {
       moneda: entity.moneda,
       condicionesTarifa: entity.condiciones_tarifa,
       solicitudDespachoId: entity.solicitud_despacho_id,
+      recordatorioEnviadoEn: entity.recordatorio_enviado_en
+        ? entity.recordatorio_enviado_en.toISOString()
+        : null,
       motivoCancelacion: entity.motivo_cancelacion,
       creadoEn: entity.creado_en.toISOString(),
       actualizadoEn: entity.actualizado_en.toISOString(),

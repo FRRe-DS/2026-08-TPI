@@ -1,4 +1,4 @@
-import { db } from '../config/database';
+import { db, shouldUseInMemoryFallback, mapDatabaseError } from '../config/database';
 
 export interface RegistroIdempotencia {
   clave: string;
@@ -23,8 +23,10 @@ export class IdempotencyRepository {
           cuerpoRespuesta: res.rows[0].cuerpo_respuesta
         };
       }
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const cached = this.inMemoryCache.get(clave);
       if (cached) {
         return { codigoEstado: cached.codigoEstado, cuerpoRespuesta: cached.cuerpoRespuesta };
@@ -46,8 +48,10 @@ export class IdempotencyRepository {
          ON CONFLICT (clave) DO NOTHING`,
         [clave, ruta, codigoEstado, JSON.stringify(cuerpoRespuesta)]
       );
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       this.inMemoryCache.set(clave, { codigoEstado, cuerpoRespuesta, creadoEn: new Date() });
     }
   }

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Esquema de Base de Datos para Módulo 9 (M9 - Reservas de Viajes)
--- UTN FRRe - TP1 - Grupo 8
+-- UTN FRRe - TP1/TP2 - Grupo 8
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS reservas (
     -- Solicitud de Despacho (M5)
     solicitud_despacho_id VARCHAR(100) UNIQUE,
     
+    -- Recordatorio enviado (RF-9.8)
+    recordatorio_enviado_en TIMESTAMPTZ,
+    
     -- Cancelación
     motivo_cancelacion TEXT,
     
@@ -51,11 +54,15 @@ CREATE TABLE IF NOT EXISTS reservas (
     actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Migración idempotente para bases ya inicializadas
+ALTER TABLE reservas ADD COLUMN IF NOT EXISTS recordatorio_enviado_en TIMESTAMPTZ;
+
 -- Índices de consulta frecuente para Reservas
 CREATE INDEX IF NOT EXISTS idx_reservas_cliente_id ON reservas(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_reservas_estado ON reservas(estado);
 CREATE INDEX IF NOT EXISTS idx_reservas_fecha_hora ON reservas(fecha_hora);
 CREATE INDEX IF NOT EXISTS idx_reservas_solicitud_despacho ON reservas(solicitud_despacho_id);
+CREATE INDEX IF NOT EXISTS idx_reservas_recordatorio ON reservas(estado, recordatorio_enviado_en, fecha_hora);
 
 -- Tabla de Auditoría / Historial de Reservas (RF-9.12)
 CREATE TABLE IF NOT EXISTS historial_reservas (

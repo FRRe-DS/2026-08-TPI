@@ -1,4 +1,4 @@
-import { db } from '../config/database';
+import { db, shouldUseInMemoryFallback, mapDatabaseError } from '../config/database';
 import {
   HistorialEventoDTO,
   HistorialEventoEntity,
@@ -36,8 +36,10 @@ export class HistoryRepository {
       );
 
       return this.mapToDTO(res.rows[0]);
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       const newEntity: HistorialEventoEntity = {
         id: `hist-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         reserva_id: evento.reservaId,
@@ -63,8 +65,10 @@ export class HistoryRepository {
         [reservaId]
       );
       return res.rows.map((row) => this.mapToDTO(row));
-    } catch {
-      // Fallback in-memory
+    } catch (err) {
+      if (!shouldUseInMemoryFallback(err)) {
+        throw mapDatabaseError(err);
+      }
       return this.inMemoryHistory
         .filter((h) => h.reserva_id === reservaId)
         .sort((a, b) => a.fecha_hora.getTime() - b.fecha_hora.getTime())
@@ -92,6 +96,9 @@ export class HistoryRepository {
       case 'RESERVA_MODIFICADA':
         tipoCambio = 'MODIFICACION';
         break;
+      case 'RESERVA_RECORDATORIO':
+        tipoCambio = 'RECORDATORIO';
+        break;
       case 'RESERVA_CANCELADA':
         tipoCambio = 'CANCELACION';
         break;
@@ -112,31 +119,44 @@ export class HistoryRepository {
 
     if (tipoEvento === 'RESERVA_MODIFICADA') {
       campoModificado = 'reserva';
-      if (detalles && detalles.cambios) {
-        valorAnterior = JSON.stringify(detalles.cambios);
+      if (detalles?.valoresAnteriores) {
+        valorAnterior = JSON.stringify(detalles.valoresAnteriores);
+      }
+      if (detalles?.cambios) {
+        valorNuevo = JSON.stringify(detalles.cambios);
       }
     } else if (tipoEvento === 'RESERVA_CANCELADA') {
       campoModificado = 'estado';
       motivo = detalles?.motivo || null;
+    } else if (tipoEvento === 'RESERVA_RECORDATORIO') {
+      campoModificado = 'recordatorio';
+      valorAnterior = null;
+      valorNuevo = 'ENVIADO';
     }
 
-    const actorStr = String(row.actor || '');
+    // Priorizar el rol explícito persistido desde el token JWT; usar heurística solo para registros legacy
     let rolActor: RolActorHistorial = 'CLIENTE';
-    if (
-      actorStr.toLowerCase().includes('operador') ||
-      actorStr.toLowerCase().includes('admin')
-    ) {
-      rolActor = 'OPERADOR';
-    } else if (
-      actorStr.toLowerCase().includes('m5') ||
-      actorStr.toLowerCase().includes('sistema') ||
-      actorStr.toLowerCase().includes('scheduler') ||
-      actorStr.toLowerCase().includes('service') ||
-      !row.actor
-    ) {
-      rolActor = 'SISTEMA';
+    const explicitRole = detalles?.rolActor;
+    if (explicitRole === 'CLIENTE' || explicitRole === 'OPERADOR' || explicitRole === 'SISTEMA') {
+      rolActor = explicitRole;
     } else {
-      rolActor = 'CLIENTE';
+      const actorStr = String(row.actor || '');
+      if (
+        actorStr.toLowerCase().includes('operador') ||
+        actorStr.toLowerCase().includes('admin')
+      ) {
+        rolActor = 'OPERADOR';
+      } else if (
+        actorStr.toLowerCase().includes('m5') ||
+        actorStr.toLowerCase().includes('sistema') ||
+        actorStr.toLowerCase().includes('scheduler') ||
+        actorStr.toLowerCase().includes('service') ||
+        !row.actor
+      ) {
+        rolActor = 'SISTEMA';
+      } else {
+        rolActor = 'CLIENTE';
+      }
     }
 
     return {

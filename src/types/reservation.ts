@@ -44,6 +44,7 @@ export interface ReservaEntity {
   moneda: string;
   condiciones_tarifa: string | null;
   solicitud_despacho_id: string | null;
+  recordatorio_enviado_en?: Date | null;
   motivo_cancelacion: string | null;
   creado_en: Date;
   actualizado_en: Date;
@@ -63,6 +64,7 @@ export interface ReservaDTO {
   moneda: string;
   condicionesTarifa: string | null;
   solicitudDespachoId: string | null;
+  recordatorioEnviadoEn?: string | null;
   motivoCancelacion: string | null;
   creadoEn: string;
   actualizadoEn: string;
@@ -107,6 +109,7 @@ export type TipoCambioHistorial =
   | 'CREACION'
   | 'CONFIRMACION'
   | 'MODIFICACION'
+  | 'RECORDATORIO'
   | 'CANCELACION'
   | 'ACTIVACION'
   | 'VENCIMIENTO';
