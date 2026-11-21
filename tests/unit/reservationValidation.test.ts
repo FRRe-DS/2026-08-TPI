@@ -1,32 +1,13 @@
-import { z } from 'zod';
+import {
+  CrearReservaSchema,
+  ModificarReservaSchema,
+  CancelarReservaSchema
+} from '../../src/controllers/reservationController';
 
-const DireccionSchema = z.object({
-  direccion: z.string().min(1, 'La dirección es obligatoria'),
-  latitud: z.number().min(-90).max(90),
-  longitud: z.number().min(-180).max(180),
-  alias: z.string().nullable().optional(),
-  piso: z.string().nullable().optional(),
-  indicaciones: z.string().nullable().optional()
-});
-
-const CrearReservaSchema = z.object({
-  claveIdempotencia: z.string().min(1, 'La clave de idempotencia es obligatoria'),
-  clienteId: z.string().min(1, 'El clienteId es obligatorio'),
-  origen: DireccionSchema,
-  destino: DireccionSchema,
-  tipoVehiculo: z.enum(['AUTO', 'MOTO']),
-  fechaHora: z.string().refine((val) => !isNaN(Date.parse(val))),
-  zonaHoraria: z.string().min(1, 'La zona horaria es obligatoria')
-});
-
-const CancelarReservaSchema = z.object({
-  motivo: z.string().min(3, 'El motivo de cancelación debe tener al menos 3 caracteres')
-});
-
-describe('Reservation Schema Validations (Unit)', () => {
+describe('Reservation Schema Validations (Unit - Real Schemas)', () => {
   it('debe validar un payload de creación de reserva correcto', () => {
     const validPayload = {
-      claveIdempotencia: 'uuid-1234',
+      claveIdempotencia: '6f1c2b8e-3a4d-4c5e-9f60-7a8b9c0d1e2f',
       clienteId: 'cliente-01',
       origen: { direccion: 'Calle 1', latitud: -27.45, longitud: -58.98 },
       destino: { direccion: 'Calle 2', latitud: -27.46, longitud: -58.99 },
@@ -40,7 +21,7 @@ describe('Reservation Schema Validations (Unit)', () => {
 
   it('debe rechazar tipo de vehículo no admitido (ej: BICICLETA)', () => {
     const invalidPayload = {
-      claveIdempotencia: 'uuid-1234',
+      claveIdempotencia: '6f1c2b8e-3a4d-4c5e-9f60-7a8b9c0d1e2f',
       clienteId: 'cliente-01',
       origen: { direccion: 'Calle 1', latitud: -27.45, longitud: -58.98 },
       destino: { direccion: 'Calle 2', latitud: -27.46, longitud: -58.99 },
@@ -54,7 +35,7 @@ describe('Reservation Schema Validations (Unit)', () => {
 
   it('debe rechazar coordenadas fuera de rango (-90..90, -180..180)', () => {
     const invalidPayload = {
-      claveIdempotencia: 'uuid-1234',
+      claveIdempotencia: '6f1c2b8e-3a4d-4c5e-9f60-7a8b9c0d1e2f',
       clienteId: 'cliente-01',
       origen: { direccion: 'Calle 1', latitud: 95.0, longitud: -58.98 },
       destino: { direccion: 'Calle 2', latitud: -27.46, longitud: -58.99 },
@@ -64,6 +45,26 @@ describe('Reservation Schema Validations (Unit)', () => {
     };
 
     expect(() => CrearReservaSchema.parse(invalidPayload)).toThrow();
+  });
+
+  it('debe rechazar fechaHora sin hora ni zona/offset ISO 8601', () => {
+    const invalidPayload = {
+      claveIdempotencia: '6f1c2b8e-3a4d-4c5e-9f60-7a8b9c0d1e2f',
+      clienteId: 'cliente-01',
+      origen: { direccion: 'Calle 1', latitud: -27.45, longitud: -58.98 },
+      destino: { direccion: 'Calle 2', latitud: -27.46, longitud: -58.99 },
+      tipoVehiculo: 'AUTO',
+      fechaHora: '2026-10-22',
+      zonaHoraria: 'America/Argentina/Buenos_Aires'
+    };
+
+    expect(() => CrearReservaSchema.parse(invalidPayload)).toThrow();
+  });
+
+  it('debe rechazar PATCH vacío o con campos prohibidos (strict + minProperties)', () => {
+    expect(() => ModificarReservaSchema.parse({})).toThrow();
+    expect(() => ModificarReservaSchema.parse({ estado: 'ACTIVADA' })).toThrow();
+    expect(() => ModificarReservaSchema.parse({ zonaHoraria: 'America/Argentina/Buenos_Aires' })).not.toThrow();
   });
 
   it('debe rechazar motivo de cancelación menor a 3 caracteres', () => {

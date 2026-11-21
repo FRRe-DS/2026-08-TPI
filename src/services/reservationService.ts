@@ -10,34 +10,93 @@ import {
   CrearReservaDTO,
   ModificarReservaDTO,
   ReservaDTO,
-  HistorialEventoDTO
+  HistorialEventoDTO,
+  Direccion,
+  RolActorHistorial
 } from '../types/reservation';
 import { JwtUserPayload } from '../types/auth';
-import { isAuthorizedPrivilegedUser } from '../middlewares/auth';
+import { isAuthorizedPrivilegedUser, isServiceUser } from '../middlewares/auth';
 import { AppError } from '../types/problem';
 import { config } from '../config/env';
 import { redisClient } from '../config/redis';
+import { logger } from '../config/logger';
 import {
   reservasCancelacionesCounter,
   reservasCreadasCounter,
   reservasModificacionesCounter
 } from '../telemetry/metrics';
 
+export const resolveRolActor = (user: JwtUserPayload): RolActorHistorial => {
+  if (isServiceUser(user)) return 'SISTEMA';
+  const isOperador = user.roles.some((r) => {
+    const n = r.trim().toLowerCase();
+    return n === 'operador' || n === 'admin' || n === 'administrador';
+  });
+  return isOperador ? 'OPERADOR' : 'CLIENTE';
+};
+
+const validarOrigenDestinoDistintos = (origen: Direccion, destino: Direccion): void => {
+  const mismasCoords =
+    Math.abs(origen.latitud - destino.latitud) < 0.00001 &&
+    Math.abs(origen.longitud - destino.longitud) < 0.00001;
+  const mismaDireccion =
+    origen.direccion.trim().toLowerCase() === destino.direccion.trim().toLowerCase();
+
+  if (mismasCoords && mismaDireccion) {
+    throw new AppError({
+      status: 400,
+      code: 'ORIGEN_DESTINO_IGUALES',
+      title: 'Origen y destino iguales',
+      detail: 'El origen y el destino de la reserva no pueden ser idénticos.'
+    });
+  }
+};
+
+const validarZonaHoraria = (zonaHoraria: string): void => {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: zonaHoraria });
+  } catch {
+    throw new AppError({
+      status: 400,
+      code: 'ZONA_HORARIA_INVALIDA',
+      title: 'Zona horaria inválida',
+      detail: `La zona horaria '${zonaHoraria}' no es un identificador IANA válido.`
+    });
+  }
+};
+
 export class ReservationService {
   /**
    * RF-9.1, RF-9.2, RF-9.3, RF-9.4, RF-9.5, RF-9.8, RF-9.10
-   * Creación de reserva con validación completa, estimación de tarifa e idempotencia
+   * Creación de reserva con autorización previa, validación completa, estimación de tarifa e idempotencia
    */
   public static async crearReserva(
     data: CrearReservaDTO,
     user: JwtUserPayload,
     requestId?: string
   ): Promise<{ reserva: ReservaDTO; esRepeticion: boolean }> {
-    // 1. Verificación de Idempotencia previa (RF-9.10 / RNF-09)
+    // 1. Control de Autorización ANTES de consultar idempotencia (previene IDOR / sondeo de claves ajenas)
+    const esAdmin = isAuthorizedPrivilegedUser(user);
+    if (!esAdmin && user.sub !== data.clienteId) {
+      throw new AppError({
+        status: 403,
+        title: 'Acceso no autorizado',
+        detail: `No tiene permisos para crear una reserva para el cliente ${data.clienteId}`
+      });
+    }
+
+    // 2. Verificación de Idempotencia previa (RF-9.10 / RNF-09)
     const existenteIdempotente = await IdempotencyRepository.obtener(data.claveIdempotencia);
     if (existenteIdempotente) {
       const reserva = existenteIdempotente.cuerpoRespuesta as ReservaDTO;
       if (reserva && reserva.clienteId) {
+        if (!esAdmin && reserva.clienteId !== user.sub) {
+          throw new AppError({
+            status: 403,
+            title: 'Acceso no autorizado',
+            detail: 'La clave de idempotencia pertenece a otro cliente.'
+          });
+        }
         this.validarCoincidenciaIdempotencia(reserva, data);
       }
       reservasCreadasCounter.add(1, { resultado: 'repetida', tipoVehiculo: data.tipoVehiculo });
@@ -49,6 +108,13 @@ export class ReservationService {
 
     const reservaExistente = await ReservationRepository.obtenerPorClaveIdempotencia(data.claveIdempotencia);
     if (reservaExistente) {
+      if (!esAdmin && reservaExistente.clienteId !== user.sub) {
+        throw new AppError({
+          status: 403,
+          title: 'Acceso no autorizado',
+          detail: 'La clave de idempotencia pertenece a otro cliente.'
+        });
+      }
       this.validarCoincidenciaIdempotencia(reservaExistente, data);
       await IdempotencyRepository.guardar(data.claveIdempotencia, '/reservas', 200, reservaExistente);
       return {
@@ -57,17 +123,8 @@ export class ReservationService {
       };
     }
 
-    // 2. Control de Autorización (el cliente solo crea para sí mismo, operadores/servicios autorizados pueden crear para otros)
-    const esAdmin = isAuthorizedPrivilegedUser(user);
-    if (!esAdmin && user.sub !== data.clienteId) {
-      throw new AppError({
-        status: 403,
-        title: 'Acceso no autorizado',
-        detail: `No tiene permisos para crear una reserva para el cliente ${data.clienteId}`
-      });
-    }
-
-    // 3. Validación de Ventana de Anticipación (RF-9.2)
+    // 3. Validaciones de negocio locales: origen != destino y Ventana de Anticipación (RF-9.1 / RF-9.2)
+    validarOrigenDestinoDistintos(data.origen, data.destino);
     AnticipationValidator.validar(data.fechaHora, data.zonaHoraria);
 
     // 4. Validación de Cuenta de Cliente en M2 (RF-9.3)
@@ -110,63 +167,102 @@ export class ReservationService {
       requestId
     );
 
-    // 7. Persistencia en Base de Datos (Estado CONFIRMADA)
-    const reservaCreada = await ReservationRepository.crear({
-      claveIdempotencia: data.claveIdempotencia,
-      clienteId: data.clienteId,
-      origen: data.origen,
-      destino: data.destino,
-      tipoVehiculo: data.tipoVehiculo,
-      fechaHora: data.fechaHora,
-      zonaHoraria: data.zonaHoraria,
-      estado: 'CONFIRMADA',
-      tarifaEstimada: estimacionTarifa.tarifa_estimada,
-      moneda: estimacionTarifa.moneda || 'ARS',
-      condicionesTarifa: estimacionTarifa.condiciones
-    });
-
-    // 8. Registro de Auditoría / Historial (RF-9.12)
-    await HistoryRepository.registrar({
-      reservaId: reservaCreada.id,
-      tipoEvento: 'RESERVA_CREADA',
-      estadoAnterior: null,
-      estadoNuevo: 'CONFIRMADA',
-      actor: user.sub,
-      detalles: {
-        origen: data.origen.direccion,
-        destino: data.destino.direccion,
-        distanciaKm: estimacionUbicacion.distancia_km,
-        tiempoEstimadoMin: estimacionUbicacion.tiempo_estimado_min,
-        tarifaEstimada: estimacionTarifa.tarifa_estimada
+    // 7. Lock por clave de idempotencia para blindar creaciones simultáneas en el mismo ms (RNF-08 / RNF-09)
+    const idempLockKey = `lock:idempotencia:${data.claveIdempotencia}`;
+    const lockToken = await redisClient.acquireLock(idempLockKey, 10);
+    if (!lockToken) {
+      // Otro request concurrente con la misma clave está creando la reserva
+      await new Promise((r) => setTimeout(r, 50));
+      const creadaEnParalelo = await ReservationRepository.obtenerPorClaveIdempotencia(data.claveIdempotencia);
+      if (creadaEnParalelo) {
+        this.validarCoincidenciaIdempotencia(creadaEnParalelo, data);
+        return { reserva: creadaEnParalelo, esRepeticion: true };
       }
-    });
+      throw new AppError({
+        status: 409,
+        code: 'CONFLICTO_IDEMPOTENCIA',
+        title: 'Solicitud en curso',
+        detail: 'Ya existe una solicitud concurrente procesándose con la misma clave de idempotencia.'
+      });
+    }
 
-    // 9. Notificación a M8 (RF-9.8 - Asíncrono no bloqueante)
-    M8Client.notificarEvento(
-      {
-        tipo_evento: 'RESERVA_CONFIRMADA',
-        reserva_id: reservaCreada.id,
-        cliente_id: reservaCreada.clienteId,
-        fecha_hora: reservaCreada.fechaHora,
-        zona_horaria: reservaCreada.zonaHoraria,
-        origen_direccion: reservaCreada.origen.direccion,
-        destino_direccion: reservaCreada.destino.direccion,
-        tipo_vehiculo: reservaCreada.tipoVehiculo,
-        tarifa_estimada: reservaCreada.tarifaEstimada,
-        ocurrido_en: new Date().toISOString()
-      },
-      requestId
-    ).catch((err) => console.warn('[M8 Error]', err));
+    try {
+      // Doble verificación dentro del lock
+      const yaCreada = await ReservationRepository.obtenerPorClaveIdempotencia(data.claveIdempotencia);
+      if (yaCreada) {
+        this.validarCoincidenciaIdempotencia(yaCreada, data);
+        return { reserva: yaCreada, esRepeticion: true };
+      }
 
-    // 10. Cachear en Idempotencia
-    await IdempotencyRepository.guardar(data.claveIdempotencia, '/reservas', 201, reservaCreada);
+      // 8. Persistencia en Base de Datos (Estado CONFIRMADA)
+      const reservaCreada = await ReservationRepository.crear({
+        claveIdempotencia: data.claveIdempotencia,
+        clienteId: data.clienteId,
+        origen: data.origen,
+        destino: data.destino,
+        tipoVehiculo: data.tipoVehiculo,
+        fechaHora: data.fechaHora,
+        zonaHoraria: data.zonaHoraria,
+        estado: 'CONFIRMADA',
+        tarifaEstimada: estimacionTarifa.tarifa_estimada,
+        moneda: estimacionTarifa.moneda || 'ARS',
+        condicionesTarifa: estimacionTarifa.condiciones
+      });
 
-    reservasCreadasCounter.add(1, { resultado: 'creada', tipoVehiculo: data.tipoVehiculo });
+      const rolActor = resolveRolActor(user);
 
-    return {
-      reserva: reservaCreada,
-      esRepeticion: false
-    };
+      // 9. Registro de Auditoría / Historial (RF-9.12)
+      await HistoryRepository.registrar({
+        reservaId: reservaCreada.id,
+        tipoEvento: 'RESERVA_CREADA',
+        estadoAnterior: null,
+        estadoNuevo: 'CONFIRMADA',
+        actor: user.sub,
+        detalles: {
+          rolActor,
+          origen: data.origen.direccion,
+          destino: data.destino.direccion,
+          distanciaKm: estimacionUbicacion.distancia_km,
+          tiempoEstimadoMin: estimacionUbicacion.tiempo_estimado_min,
+          tarifaEstimada: estimacionTarifa.tarifa_estimada
+        }
+      });
+
+      // 10. Notificación a M8 (RF-9.8 - Asíncrono no bloqueante)
+      M8Client.notificarEvento(
+        {
+          tipo_evento: 'RESERVA_CONFIRMADA',
+          reserva_id: reservaCreada.id,
+          cliente_id: reservaCreada.clienteId,
+          fecha_hora: reservaCreada.fechaHora,
+          zona_horaria: reservaCreada.zonaHoraria,
+          origen_direccion: reservaCreada.origen.direccion,
+          destino_direccion: reservaCreada.destino.direccion,
+          tipo_vehiculo: reservaCreada.tipoVehiculo,
+          tarifa_estimada: reservaCreada.tarifaEstimada,
+          ocurrido_en: new Date().toISOString()
+        },
+        requestId
+      ).catch((err) =>
+        logger.warn('Error al emitir notificación M8', {
+          reservaId: reservaCreada.id,
+          requestId,
+          error: (err as Error).message
+        })
+      );
+
+      // 11. Cachear en Idempotencia
+      await IdempotencyRepository.guardar(data.claveIdempotencia, '/reservas', 201, reservaCreada);
+
+      reservasCreadasCounter.add(1, { resultado: 'creada', tipoVehiculo: data.tipoVehiculo });
+
+      return {
+        reserva: reservaCreada,
+        esRepeticion: false
+      };
+    } finally {
+      await redisClient.releaseLock(idempLockKey, lockToken);
+    }
   }
 
   /**
@@ -186,7 +282,7 @@ export class ReservationService {
   }
 
   /**
-   * Consultar reserva por ID
+   * Consultar reserva por ID (con caché Redis para lecturas y control IDOR para CONDUCTOR)
    */
   public static async obtenerPorId(id: string, user: JwtUserPayload): Promise<ReservaDTO> {
     const cacheKey = `cache:reserva:${id}`;
@@ -198,7 +294,7 @@ export class ReservationService {
         reserva = JSON.parse(cached) as ReservaDTO;
       }
     } catch {
-      // Ignore cache read error
+      // Ignorar error de lectura de caché
     }
 
     if (!reserva) {
@@ -207,7 +303,7 @@ export class ReservationService {
         try {
           await redisClient.set(cacheKey, JSON.stringify(reserva), config.redis.ttlReservaSegundos);
         } catch {
-          // Ignore cache write error
+          // Ignorar error de escritura de caché
         }
       }
     }
@@ -220,22 +316,27 @@ export class ReservationService {
       });
     }
 
-    const esAutorizado =
-      isAuthorizedPrivilegedUser(user) ||
-      user.roles.some((r) => r.toUpperCase() === 'CONDUCTOR');
-    if (!esAutorizado && user.sub !== reserva.clienteId) {
-      throw new AppError({
-        status: 403,
-        title: 'Acceso no autorizado',
-        detail: 'No tiene permisos para ver esta reserva'
-      });
+    const esPrivilegiado = isAuthorizedPrivilegedUser(user);
+    const esConductor = user.roles.some((r) => r.trim().toUpperCase() === 'CONDUCTOR');
+
+    if (esPrivilegiado || user.sub === reserva.clienteId) {
+      return reserva;
     }
 
-    return reserva;
+    // Control anti-IDOR: un CONDUCTOR solo puede ver reservas en despacho o activadas
+    if (esConductor && (reserva.estado === 'ACTIVADA' || Boolean(reserva.solicitudDespachoId))) {
+      return reserva;
+    }
+
+    throw new AppError({
+      status: 403,
+      title: 'Acceso no autorizado',
+      detail: 'No tiene permisos para ver esta reserva'
+    });
   }
 
   /**
-   * RF-9.6 Modificar o reprogramar reserva
+   * RF-9.6 Modificar o reprogramar reserva (con lectura directa de DB y lock distribuido)
    */
   public static async modificarReserva(
     id: string,
@@ -243,146 +344,230 @@ export class ReservationService {
     user: JwtUserPayload,
     requestId?: string
   ): Promise<ReservaDTO> {
-    const reserva = await this.obtenerPorId(id, user);
-
-    // Validación de estado permitido
-    if (reserva.estado !== 'PENDIENTE' && reserva.estado !== 'CONFIRMADA') {
+    const lockKey = `lock:reserva:${id}`;
+    const lockToken = await redisClient.acquireLock(lockKey, 10);
+    if (!lockToken) {
       throw new AppError({
         status: 409,
-        title: 'Estado no modificable',
-        detail: `La reserva se encuentra en estado '${reserva.estado}' y no puede ser modificada.`
+        code: 'CONFLICTO',
+        title: 'Operación concurrente en curso',
+        detail: 'La reserva está siendo modificada o procesada por otra solicitud en este momento.'
       });
     }
 
-    // Si ya fue enviada a despacho, tampoco se permite modificar
-    if (reserva.solicitudDespachoId) {
-      throw new AppError({
-        status: 409,
-        title: 'Reserva en despacho',
-        detail: 'La reserva ya fue enviada a despacho y no admite modificaciones.'
-      });
-    }
-
-    let nuevaFechaHora = reserva.fechaHora;
-    let nuevaZonaHoraria = reserva.zonaHoraria;
-    if (data.fechaHora) {
-      AnticipationValidator.validar(data.fechaHora, data.zonaHoraria || reserva.zonaHoraria);
-      nuevaFechaHora = data.fechaHora;
-      if (data.zonaHoraria) nuevaZonaHoraria = data.zonaHoraria;
-    }
-
-    const nuevoOrigen = data.origen || reserva.origen;
-    const nuevoDestino = data.destino || reserva.destino;
-    const nuevoTipoVehiculo = data.tipoVehiculo || reserva.tipoVehiculo;
-
-    const rutaOCambioVehiculo =
-      Boolean(data.origen) || Boolean(data.destino) || Boolean(data.tipoVehiculo);
-
-    let nuevaTarifa = reserva.tarifaEstimada;
-    let nuevasCondiciones = reserva.condicionesTarifa;
-
-    if (rutaOCambioVehiculo || Boolean(data.fechaHora)) {
-      // Re-estimar con M4 y M7
-      const estimacionUbicacion = await M4Client.validarYEstimar(
-        {
-          origen: { latitud: nuevoOrigen.latitud, longitud: nuevoOrigen.longitud },
-          destino: { latitud: nuevoDestino.latitud, longitud: nuevoDestino.longitud },
-          tipo_vehiculo: nuevoTipoVehiculo,
-          fecha_hora: nuevaFechaHora
-        },
-        requestId
-      );
-
-      if (!estimacionUbicacion.origen_valido || !estimacionUbicacion.destino_valido) {
+    try {
+      // Leer fuente de verdad directamente de PostgreSQL (evitar stale reads de Redis)
+      const reserva = await ReservationRepository.obtenerPorId(id);
+      if (!reserva) {
         throw new AppError({
-          status: 422,
-          title: 'Ubicación no válida',
-          detail: `Ubicación no válida en M4: ${estimacionUbicacion.motivo || 'FUERA_DE_COBERTURA'}`
+          status: 404,
+          title: 'Reserva no encontrada',
+          detail: `No existe ninguna reserva con el identificador ${id}`
         });
       }
 
-      const estimacionTarifa = await M7Client.estimarTarifa(
+      const esAdmin = isAuthorizedPrivilegedUser(user);
+      if (!esAdmin && user.sub !== reserva.clienteId) {
+        throw new AppError({
+          status: 403,
+          title: 'Acceso no autorizado',
+          detail: 'No tiene permisos para modificar esta reserva'
+        });
+      }
+
+      // Validación de estado permitido
+      if (reserva.estado !== 'PENDIENTE' && reserva.estado !== 'CONFIRMADA') {
+        throw new AppError({
+          status: 409,
+          title: 'Estado no modificable',
+          detail: `La reserva se encuentra en estado '${reserva.estado}' y no puede ser modificada.`
+        });
+      }
+
+      // Si ya fue enviada a despacho, tampoco se permite modificar
+      if (reserva.solicitudDespachoId) {
+        throw new AppError({
+          status: 409,
+          title: 'Reserva en despacho',
+          detail: 'La reserva ya fue enviada a despacho y no admite modificaciones.'
+        });
+      }
+
+      // Validar límite temporal sobre la fechaHora ACTUAL de la reserva (RF-9.6)
+      const minutosHastaViajeActual = Math.floor(
+        (new Date(reserva.fechaHora).getTime() - Date.now()) / (1000 * 60)
+      );
+      if (minutosHastaViajeActual < config.anticipation.minMinutes) {
+        throw new AppError({
+          status: 422,
+          code: 'LIMITE_MODIFICACION_SUPERADO',
+          title: 'Límite de modificación superado',
+          detail: `No se puede modificar una reserva cuando faltan menos de ${config.anticipation.minMinutes} minutos para el viaje.`
+        });
+      }
+
+      // Validar zonaHoraria de forma independiente (aunque no se envíe fechaHora)
+      let nuevaZonaHoraria = reserva.zonaHoraria;
+      if (data.zonaHoraria) {
+        validarZonaHoraria(data.zonaHoraria);
+        nuevaZonaHoraria = data.zonaHoraria;
+      }
+
+      let nuevaFechaHora = reserva.fechaHora;
+      if (data.fechaHora) {
+        AnticipationValidator.validar(data.fechaHora, nuevaZonaHoraria);
+        nuevaFechaHora = data.fechaHora;
+      }
+
+      const nuevoOrigen = data.origen || reserva.origen;
+      const nuevoDestino = data.destino || reserva.destino;
+      const nuevoTipoVehiculo = data.tipoVehiculo || reserva.tipoVehiculo;
+
+      validarOrigenDestinoDistintos(nuevoOrigen, nuevoDestino);
+
+      // Revalidar que el cliente siga habilitado en M2
+      const estadoCuenta = await M2Client.verificarEstadoCuenta(reserva.clienteId, requestId);
+      if (estadoCuenta.estado === 'BLOQUEADO') {
+        throw new AppError({
+          status: 422,
+          title: 'Cliente bloqueado',
+          detail: `El cliente ${reserva.clienteId} se encuentra bloqueado y no puede modificar la reserva.`
+        });
+      }
+
+      const rutaOCambioVehiculo =
+        Boolean(data.origen) || Boolean(data.destino) || Boolean(data.tipoVehiculo);
+
+      let nuevaTarifa = reserva.tarifaEstimada;
+      let nuevasCondiciones = reserva.condicionesTarifa;
+
+      if (rutaOCambioVehiculo || Boolean(data.fechaHora)) {
+        // Re-estimar con M4 y M7
+        const estimacionUbicacion = await M4Client.validarYEstimar(
+          {
+            origen: { latitud: nuevoOrigen.latitud, longitud: nuevoOrigen.longitud },
+            destino: { latitud: nuevoDestino.latitud, longitud: nuevoDestino.longitud },
+            tipo_vehiculo: nuevoTipoVehiculo,
+            fecha_hora: nuevaFechaHora
+          },
+          requestId
+        );
+
+        if (!estimacionUbicacion.origen_valido || !estimacionUbicacion.destino_valido) {
+          throw new AppError({
+            status: 422,
+            title: 'Ubicación no válida',
+            detail: `Ubicación no válida en M4: ${estimacionUbicacion.motivo || 'FUERA_DE_COBERTURA'}`
+          });
+        }
+
+        const estimacionTarifa = await M7Client.estimarTarifa(
+          {
+            distancia_km: estimacionUbicacion.distancia_km,
+            tiempo_estimado_min: estimacionUbicacion.tiempo_estimado_min,
+            tipo_vehiculo: nuevoTipoVehiculo,
+            fecha_hora: nuevaFechaHora
+          },
+          requestId
+        );
+
+        nuevaTarifa = estimacionTarifa.tarifa_estimada;
+        nuevasCondiciones = estimacionTarifa.condiciones;
+      }
+
+      // Capturar valores anteriores reales para auditoría (RF-9.12)
+      const valoresAnteriores: Record<string, unknown> = {};
+      if (data.origen) valoresAnteriores.origen = reserva.origen;
+      if (data.destino) valoresAnteriores.destino = reserva.destino;
+      if (data.tipoVehiculo) valoresAnteriores.tipoVehiculo = reserva.tipoVehiculo;
+      if (data.fechaHora) valoresAnteriores.fechaHora = reserva.fechaHora;
+      if (data.zonaHoraria) valoresAnteriores.zonaHoraria = reserva.zonaHoraria;
+
+      // UPDATE atómico condicional (RNF-08)
+      const reservaActualizada = await ReservationRepository.actualizarCondicional(
+        id,
+        { estadosPermitidos: ['PENDIENTE', 'CONFIRMADA'], sinDespacho: true },
         {
-          distancia_km: estimacionUbicacion.distancia_km,
-          tiempo_estimado_min: estimacionUbicacion.tiempo_estimado_min,
+          origen_direccion: nuevoOrigen.direccion,
+          origen_latitud: nuevoOrigen.latitud,
+          origen_longitud: nuevoOrigen.longitud,
+          origen_alias: nuevoOrigen.alias || null,
+          origen_piso: nuevoOrigen.piso || null,
+          origen_indicaciones: nuevoOrigen.indicaciones || null,
+          destino_direccion: nuevoDestino.direccion,
+          destino_latitud: nuevoDestino.latitud,
+          destino_longitud: nuevoDestino.longitud,
+          destino_alias: nuevoDestino.alias || null,
+          destino_piso: nuevoDestino.piso || null,
+          destino_indicaciones: nuevoDestino.indicaciones || null,
           tipo_vehiculo: nuevoTipoVehiculo,
-          fecha_hora: nuevaFechaHora
-        },
-        requestId
+          fecha_hora: nuevaFechaHora,
+          zona_horaria: nuevaZonaHoraria,
+          tarifa_estimada: nuevaTarifa,
+          condiciones_tarifa: nuevasCondiciones
+        }
       );
 
-      nuevaTarifa = estimacionTarifa.tarifa_estimada;
-      nuevasCondiciones = estimacionTarifa.condiciones;
-    }
-
-    const reservaActualizada = await ReservationRepository.actualizar(id, {
-      origen_direccion: nuevoOrigen.direccion,
-      origen_latitud: nuevoOrigen.latitud,
-      origen_longitud: nuevoOrigen.longitud,
-      origen_alias: nuevoOrigen.alias || null,
-      origen_piso: nuevoOrigen.piso || null,
-      origen_indicaciones: nuevoOrigen.indicaciones || null,
-      destino_direccion: nuevoDestino.direccion,
-      destino_latitud: nuevoDestino.latitud,
-      destino_longitud: nuevoDestino.longitud,
-      destino_alias: nuevoDestino.alias || null,
-      destino_piso: nuevoDestino.piso || null,
-      destino_indicaciones: nuevoDestino.indicaciones || null,
-      tipo_vehiculo: nuevoTipoVehiculo,
-      fecha_hora: nuevaFechaHora,
-      zona_horaria: nuevaZonaHoraria,
-      tarifa_estimada: nuevaTarifa,
-      condiciones_tarifa: nuevasCondiciones
-    });
-
-    if (!reservaActualizada) {
-      throw new AppError({
-        status: 500,
-        title: 'Error de actualización',
-        detail: 'No se pudo actualizar la reserva en la base de datos.'
-      });
-    }
-
-    // Invalidar caché en Redis (RNF-11)
-    await redisClient.del(`cache:reserva:${id}`).catch(() => {});
-
-    // Registrar en Historial (RF-9.12)
-    await HistoryRepository.registrar({
-      reservaId: id,
-      tipoEvento: 'RESERVA_MODIFICADA',
-      estadoAnterior: reserva.estado,
-      estadoNuevo: reservaActualizada.estado,
-      actor: user.sub,
-      detalles: {
-        cambios: data,
-        nuevaTarifa
+      if (!reservaActualizada) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICTO',
+          title: 'Estado modificado concurrentemente',
+          detail: 'La reserva cambió de estado o fue enviada a despacho durante la modificación.'
+        });
       }
-    });
 
-    // Notificar a M8 (RF-9.8)
-    M8Client.notificarEvento(
-      {
-        tipo_evento: 'RESERVA_MODIFICADA',
-        reserva_id: reservaActualizada.id,
-        cliente_id: reservaActualizada.clienteId,
-        fecha_hora: reservaActualizada.fechaHora,
-        zona_horaria: reservaActualizada.zonaHoraria,
-        origen_direccion: reservaActualizada.origen.direccion,
-        destino_direccion: reservaActualizada.destino.direccion,
-        tipo_vehiculo: reservaActualizada.tipoVehiculo,
-        tarifa_estimada: reservaActualizada.tarifaEstimada,
-        ocurrido_en: new Date().toISOString()
-      },
-      requestId
-    ).catch((err) => console.warn('[M8 Error]', err));
+      // Invalidar caché en Redis (RNF-11)
+      await redisClient.del(`cache:reserva:${id}`).catch(() => {});
 
-    reservasModificacionesCounter.add(1, { tipoVehiculo: reservaActualizada.tipoVehiculo });
+      // Registrar en Historial (RF-9.12) con valoresAnteriores reales y rolActor del JWT
+      await HistoryRepository.registrar({
+        reservaId: id,
+        tipoEvento: 'RESERVA_MODIFICADA',
+        estadoAnterior: reserva.estado,
+        estadoNuevo: reservaActualizada.estado,
+        actor: user.sub,
+        detalles: {
+          rolActor: resolveRolActor(user),
+          valoresAnteriores,
+          cambios: data,
+          nuevaTarifa
+        }
+      });
 
-    return reservaActualizada;
+      // Notificar a M8 (RF-9.8)
+      M8Client.notificarEvento(
+        {
+          tipo_evento: 'RESERVA_MODIFICADA',
+          reserva_id: reservaActualizada.id,
+          cliente_id: reservaActualizada.clienteId,
+          fecha_hora: reservaActualizada.fechaHora,
+          zona_horaria: reservaActualizada.zonaHoraria,
+          origen_direccion: reservaActualizada.origen.direccion,
+          destino_direccion: reservaActualizada.destino.direccion,
+          tipo_vehiculo: reservaActualizada.tipoVehiculo,
+          tarifa_estimada: reservaActualizada.tarifaEstimada,
+          ocurrido_en: new Date().toISOString()
+        },
+        requestId
+      ).catch((err) =>
+        logger.warn('Error al emitir notificación M8', {
+          reservaId: reservaActualizada.id,
+          requestId,
+          error: (err as Error).message
+        })
+      );
+
+      reservasModificacionesCounter.add(1, { tipoVehiculo: reservaActualizada.tipoVehiculo });
+
+      return reservaActualizada;
+    } finally {
+      await redisClient.releaseLock(lockKey, lockToken);
+    }
   }
 
   /**
-   * RF-9.7 Cancelación de reserva
+   * RF-9.7 Cancelación de reserva (con lectura directa de DB y lock distribuido anti doble cobro en M7)
    */
   public static async cancelarReserva(
     id: string,
@@ -398,93 +583,139 @@ export class ReservationService {
       });
     }
 
-    const reserva = await this.obtenerPorId(id, user);
-
-    if (reserva.estado !== 'PENDIENTE' && reserva.estado !== 'CONFIRMADA') {
+    const lockKey = `lock:reserva:${id}`;
+    const lockToken = await redisClient.acquireLock(lockKey, 10);
+    if (!lockToken) {
       throw new AppError({
         status: 409,
-        title: 'Cancelación no permitida',
-        detail: `No se puede cancelar una reserva en estado '${reserva.estado}'.`
+        code: 'CONFLICTO',
+        title: 'Operación concurrente en curso',
+        detail: 'La reserva ya está siendo cancelada o procesada por otra solicitud.'
       });
     }
 
-    if (reserva.solicitudDespachoId) {
-      throw new AppError({
-        status: 409,
-        title: 'Cancelación rechazada',
-        detail: 'La reserva ya fue enviada a despacho y no puede ser cancelada directamente.'
-      });
-    }
-
-    // Calcular minutos restantes hasta la hora programada del viaje (RF-9.7)
-    const ahora = new Date();
-    const fechaViaje = new Date(reserva.fechaHora);
-    const minutosRestantes = Math.floor((fechaViaje.getTime() - ahora.getTime()) / (1000 * 60));
-    const esCancelacionTardia = minutosRestantes < config.anticipation.freeCancellationMinutes;
-
-    // Integrar con M7 para evaluar/aplicar cargos de cancelación
-    const resultadoFinanciero = await M7Client.procesarCancelacion(
-      {
-        reserva_id: reserva.id,
-        cliente_id: reserva.clienteId,
-        tarifa_estimada: reserva.tarifaEstimada || 0,
-        cancelacion_tardia: esCancelacionTardia,
-        minutos_anticipacion: minutosRestantes
-      },
-      requestId
-    );
-    const reservaCancelada = await ReservationRepository.actualizar(id, {
-      estado: 'CANCELADA',
-      motivo_cancelacion: motivo.trim()
-    });
-
-    if (!reservaCancelada) {
-      throw new AppError({
-        status: 500,
-        title: 'Error de cancelación',
-        detail: 'No se pudo registrar la cancelación de la reserva.'
-      });
-    }
-
-    // Invalidar caché en Redis (RNF-11)
-    await redisClient.del(`cache:reserva:${id}`).catch(() => {});
-
-    // Registrar en Historial
-    await HistoryRepository.registrar({
-      reservaId: id,
-      tipoEvento: 'RESERVA_CANCELADA',
-      estadoAnterior: reserva.estado,
-      estadoNuevo: 'CANCELADA',
-      actor: user.sub,
-      detalles: {
-        motivo: motivo.trim(),
-        cancelacionTardia: esCancelacionTardia,
-        cargoAplicado: resultadoFinanciero.cargo_aplicado,
-        estadoFinanciero: resultadoFinanciero.estado_financiero
+    try {
+      // Leer estado vigente directamente de PostgreSQL (evitar stale reads de Redis)
+      const reserva = await ReservationRepository.obtenerPorId(id);
+      if (!reserva) {
+        throw new AppError({
+          status: 404,
+          title: 'Reserva no encontrada',
+          detail: `No existe ninguna reserva con el identificador ${id}`
+        });
       }
-    });
 
-    // Notificar a M8
-    M8Client.notificarEvento(
-      {
-        tipo_evento: 'RESERVA_CANCELADA',
-        reserva_id: reservaCancelada.id,
-        cliente_id: reservaCancelada.clienteId,
-        fecha_hora: reservaCancelada.fechaHora,
-        zona_horaria: reservaCancelada.zonaHoraria,
-        origen_direccion: reservaCancelada.origen.direccion,
-        destino_direccion: reservaCancelada.destino.direccion,
-        tipo_vehiculo: reservaCancelada.tipoVehiculo,
-        tarifa_estimada: reservaCancelada.tarifaEstimada,
-        motivo_cancelacion: motivo.trim(),
-        ocurrido_en: new Date().toISOString()
-      },
-      requestId
-    ).catch((err) => console.warn('[M8 Error]', err));
+      const esAdmin = isAuthorizedPrivilegedUser(user);
+      if (!esAdmin && user.sub !== reserva.clienteId) {
+        throw new AppError({
+          status: 403,
+          title: 'Acceso no autorizado',
+          detail: 'No tiene permisos para cancelar esta reserva'
+        });
+      }
 
-    reservasCancelacionesCounter.add(1, { cancelacionTardia: String(esCancelacionTardia) });
+      if (reserva.estado !== 'PENDIENTE' && reserva.estado !== 'CONFIRMADA') {
+        throw new AppError({
+          status: 409,
+          title: 'Cancelación no permitida',
+          detail: `No se puede cancelar una reserva en estado '${reserva.estado}'.`
+        });
+      }
 
-    return reservaCancelada;
+      if (reserva.solicitudDespachoId) {
+        throw new AppError({
+          status: 409,
+          title: 'Cancelación rechazada',
+          detail: 'La reserva ya fue enviada a despacho y no puede ser cancelada directamente.'
+        });
+      }
+
+      // Calcular minutos restantes hasta la hora programada del viaje (RF-9.7)
+      const ahora = new Date();
+      const fechaViaje = new Date(reserva.fechaHora);
+      const minutosRestantes = Math.floor((fechaViaje.getTime() - ahora.getTime()) / (1000 * 60));
+      const esCancelacionTardia = minutosRestantes < config.anticipation.freeCancellationMinutes;
+
+      // Integrar con M7 para evaluar/aplicar cargos de cancelación (protegido por lock distribuido)
+      const resultadoFinanciero = await M7Client.procesarCancelacion(
+        {
+          reserva_id: reserva.id,
+          cliente_id: reserva.clienteId,
+          tarifa_estimada: reserva.tarifaEstimada || 0,
+          cancelacion_tardia: esCancelacionTardia,
+          minutos_anticipacion: minutosRestantes
+        },
+        requestId
+      );
+
+      // UPDATE atómico condicional (RNF-08)
+      const reservaCancelada = await ReservationRepository.actualizarCondicional(
+        id,
+        { estadosPermitidos: ['PENDIENTE', 'CONFIRMADA'], sinDespacho: true },
+        {
+          estado: 'CANCELADA',
+          motivo_cancelacion: motivo.trim()
+        }
+      );
+
+      if (!reservaCancelada) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICTO',
+          title: 'Cancelación no permitida',
+          detail: 'La reserva cambió de estado o fue enviada a despacho durante la cancelación.'
+        });
+      }
+
+      // Invalidar caché en Redis (RNF-11)
+      await redisClient.del(`cache:reserva:${id}`).catch(() => {});
+
+      // Registrar en Historial con rolActor real del JWT
+      await HistoryRepository.registrar({
+        reservaId: id,
+        tipoEvento: 'RESERVA_CANCELADA',
+        estadoAnterior: reserva.estado,
+        estadoNuevo: 'CANCELADA',
+        actor: user.sub,
+        detalles: {
+          rolActor: resolveRolActor(user),
+          motivo: motivo.trim(),
+          cancelacionTardia: esCancelacionTardia,
+          cargoAplicado: resultadoFinanciero.cargo_aplicado,
+          estadoFinanciero: resultadoFinanciero.estado_financiero
+        }
+      });
+
+      // Notificar a M8
+      M8Client.notificarEvento(
+        {
+          tipo_evento: 'RESERVA_CANCELADA',
+          reserva_id: reservaCancelada.id,
+          cliente_id: reservaCancelada.clienteId,
+          fecha_hora: reservaCancelada.fechaHora,
+          zona_horaria: reservaCancelada.zonaHoraria,
+          origen_direccion: reservaCancelada.origen.direccion,
+          destino_direccion: reservaCancelada.destino.direccion,
+          tipo_vehiculo: reservaCancelada.tipoVehiculo,
+          tarifa_estimada: reservaCancelada.tarifaEstimada,
+          motivo_cancelacion: motivo.trim(),
+          ocurrido_en: new Date().toISOString()
+        },
+        requestId
+      ).catch((err) =>
+        logger.warn('Error al emitir notificación M8', {
+          reservaId: reservaCancelada.id,
+          requestId,
+          error: (err as Error).message
+        })
+      );
+
+      reservasCancelacionesCounter.add(1, { cancelacionTardia: String(esCancelacionTardia) });
+
+      return reservaCancelada;
+    } finally {
+      await redisClient.releaseLock(lockKey, lockToken);
+    }
   }
 
   /**
@@ -502,14 +733,24 @@ export class ReservationService {
     const coincideCliente = reserva.clienteId === data.clienteId;
     const coincideVehiculo = reserva.tipoVehiculo === data.tipoVehiculo;
     const coincideFecha = new Date(reserva.fechaHora).getTime() === new Date(data.fechaHora).getTime();
+    const coincideZona = reserva.zonaHoraria === data.zonaHoraria;
     const coincideOrigen =
       Math.abs(reserva.origen.latitud - data.origen.latitud) < 0.0001 &&
-      Math.abs(reserva.origen.longitud - data.origen.longitud) < 0.0001;
+      Math.abs(reserva.origen.longitud - data.origen.longitud) < 0.0001 &&
+      reserva.origen.direccion.trim() === data.origen.direccion.trim();
     const coincideDestino =
       Math.abs(reserva.destino.latitud - data.destino.latitud) < 0.0001 &&
-      Math.abs(reserva.destino.longitud - data.destino.longitud) < 0.0001;
+      Math.abs(reserva.destino.longitud - data.destino.longitud) < 0.0001 &&
+      reserva.destino.direccion.trim() === data.destino.direccion.trim();
 
-    if (!coincideCliente || !coincideVehiculo || !coincideFecha || !coincideOrigen || !coincideDestino) {
+    if (
+      !coincideCliente ||
+      !coincideVehiculo ||
+      !coincideFecha ||
+      !coincideZona ||
+      !coincideOrigen ||
+      !coincideDestino
+    ) {
       throw new AppError({
         status: 409,
         code: 'CONFLICTO_IDEMPOTENCIA',
