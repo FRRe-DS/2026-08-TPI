@@ -63,6 +63,9 @@ export class ReservationController {
       );
 
       const statusCode = esRepeticion ? 200 : 201;
+      if (statusCode === 201) {
+        res.setHeader('Location', `/reservas/${reserva.id}`);
+      }
 
       const condiciones = {
         confirmacion: 'Inmediata al validar cliente, cobertura y cotización.',
@@ -98,6 +101,27 @@ export class ReservationController {
 
       const user = req.user!;
       const reservas = await ReservationService.listarPorCliente(clienteId.trim(), user);
+
+      const total = reservas.length;
+      res.setHeader('X-Total-Count', total.toString());
+
+      const pageParam = req.query.page ? parseInt(req.query.page as string, 10) : undefined;
+      const sizeParam = req.query.size ? parseInt(req.query.size as string, 10) : undefined;
+
+      if (pageParam !== undefined || sizeParam !== undefined) {
+        const page = Math.max(1, pageParam || 1);
+        const size = Math.max(1, sizeParam || 10);
+        const totalPages = Math.ceil(total / size) || 1;
+        const offset = (page - 1) * size;
+        const paginated = reservas.slice(offset, offset + size);
+
+        res.setHeader('X-Page', page.toString());
+        res.setHeader('X-Page-Size', size.toString());
+        res.setHeader('X-Total-Pages', totalPages.toString());
+        res.status(200).json(paginated);
+        return;
+      }
+
       res.status(200).json(reservas);
     } catch (error) {
       next(error);

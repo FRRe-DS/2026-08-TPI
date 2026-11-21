@@ -2,6 +2,7 @@ import { config } from '../config/env';
 import { HttpClient } from './httpClient';
 import { TipoVehiculo } from '../types/reservation';
 import { AppError } from '../types/problem';
+import { redisClient } from '../config/redis';
 
 export interface M7EstimarTarifaRequest {
   distancia_km: number;
@@ -37,25 +38,43 @@ export class M7Client {
     data: M7EstimarTarifaRequest,
     requestId?: string
   ): Promise<M7EstimarTarifaResponse> {
-    if (config.services.useExternalMocks) {
-      return this.mockEstimarTarifa(data);
+    const cacheKey = `cache:m7:tarifa:${data.tipo_vehiculo}:${data.distancia_km}:${data.tiempo_estimado_min}:${data.fecha_hora}`;
+    try {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) {
+        return JSON.parse(cached) as M7EstimarTarifaResponse;
+      }
+    } catch {
+      // Passthrough on cache error
     }
 
-    const url = `${config.services.m7TarifasUrl}/api/v1/tarifas/estimar`;
-    try {
-      const response = await HttpClient.request<M7EstimarTarifaResponse>(url, {
-        method: 'POST',
-        body: data,
-        requestId
-      });
-      return response;
-    } catch (err: unknown) {
-      throw new AppError({
-        status: 503,
-        title: 'Dependencia no disponible',
-        detail: `El Módulo de Tarifas (M7) no respondió: ${(err as Error).message}`
-      });
+    let response: M7EstimarTarifaResponse;
+    if (config.services.useExternalMocks) {
+      response = this.mockEstimarTarifa(data);
+    } else {
+      const url = `${config.services.m7TarifasUrl}/api/v1/tarifas/estimar`;
+      try {
+        response = await HttpClient.request<M7EstimarTarifaResponse>(url, {
+          method: 'POST',
+          body: data,
+          requestId
+        });
+      } catch (err: unknown) {
+        throw new AppError({
+          status: 503,
+          title: 'Dependencia no disponible',
+          detail: `El Módulo de Tarifas (M7) no respondió: ${(err as Error).message}`
+        });
+      }
     }
+
+    try {
+      await redisClient.set(cacheKey, JSON.stringify(response), config.redis.ttlTarifaSegundos);
+    } catch {
+      // Ignore cache write error
+    }
+
+    return response;
   }
 
   public static async procesarCancelacion(

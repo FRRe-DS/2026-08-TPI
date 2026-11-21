@@ -3,8 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import { config } from './env';
 
-export const pool = new Pool(
-  config.database.url
+let dbAvailable = true;
+
+export const pool = new Pool({
+  ...(config.database.url
     ? { connectionString: config.database.url }
     : {
         host: config.database.host,
@@ -12,11 +14,14 @@ export const pool = new Pool(
         user: config.database.user,
         password: config.database.password,
         database: config.database.database
-      }
-);
+      }),
+  connectionTimeoutMillis: process.env.NODE_ENV === 'test' ? 300 : 2000
+});
 
 pool.on('error', (err) => {
-  console.error('Error inesperado en el pool de PostgreSQL:', err);
+  if (process.env.NODE_ENV !== 'test') {
+    console.error('Error inesperado en el pool de PostgreSQL:', err);
+  }
 });
 
 export const db = {
@@ -24,7 +29,17 @@ export const db = {
     text: string,
     params?: unknown[]
   ): Promise<QueryResult<T>> => {
-    return pool.query<T>(text, params);
+    if (!dbAvailable && process.env.NODE_ENV === 'test') {
+      throw new Error('Database unavailable in test mode (fast fallback)');
+    }
+    try {
+      return await pool.query<T>(text, params);
+    } catch (err) {
+      if (process.env.NODE_ENV === 'test') {
+        dbAvailable = false;
+      }
+      throw err;
+    }
   },
 
   getClient: async () => {

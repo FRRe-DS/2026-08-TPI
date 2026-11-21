@@ -6,6 +6,7 @@ import { DespachoWebhookDTO, ReservaDTO } from '../types/reservation';
 import { JwtUserPayload } from '../types/auth';
 import { isAuthorizedPrivilegedUser } from '../middlewares/auth';
 import { AppError } from '../types/problem';
+import { redisClient } from '../config/redis';
 import {
   reservasActivacionDuracionHistogram,
   reservasActivacionesCounter
@@ -90,6 +91,7 @@ export class ActivationService {
     await ReservationRepository.actualizar(reserva.id, {
       solicitud_despacho_id: m5Response.solicitud_id
     });
+    await redisClient.del(`cache:reserva:${reserva.id}`).catch(() => {});
 
     // Registrar en Historial
     await HistoryRepository.registrar({
@@ -143,6 +145,7 @@ export class ActivationService {
         estado: 'ACTIVADA',
         solicitud_despacho_id: payload.solicitud_id || reserva.solicitudDespachoId
       });
+      await redisClient.del(`cache:reserva:${id}`).catch(() => {});
 
       await HistoryRepository.registrar({
         reservaId: id,
@@ -186,6 +189,7 @@ export class ActivationService {
         estado: 'VENCIDA',
         solicitud_despacho_id: payload.solicitud_id || reserva.solicitudDespachoId
       });
+      await redisClient.del(`cache:reserva:${id}`).catch(() => {});
 
       await HistoryRepository.registrar({
         reservaId: id,

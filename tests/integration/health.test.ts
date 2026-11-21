@@ -8,6 +8,8 @@ describe('Health and Documentation Endpoints', () => {
     const res = await request(app).get('/health');
     expect([200, 503]).toContain(res.status);
     expect(res.headers['x-request-id']).toBeDefined();
+    expect(res.body.redis).toBeDefined();
+    expect(res.body.rabbitmq).toBeDefined();
   });
 
   it('GET /docs debe responder con Swagger UI (200 o redirección 301)', async () => {

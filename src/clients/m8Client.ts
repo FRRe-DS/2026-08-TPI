@@ -1,6 +1,7 @@
 import { config } from '../config/env';
 import { HttpClient } from './httpClient';
 import { TipoEvento, TipoVehiculo } from '../types/reservation';
+import { rabbitClient } from '../config/rabbitmq';
 
 export interface M8NotificacionEventoRequest {
   tipo_evento: TipoEvento;
@@ -21,11 +22,30 @@ export class M8Client {
     evento: M8NotificacionEventoRequest,
     requestId?: string
   ): Promise<void> {
+    // 1. Mensajería Asíncrona con RabbitMQ (RNF-10 / RF-8.8)
+    const routingKeyMap: Record<string, string> = {
+      RESERVA_CREADA: 'reserva.creada',
+      RESERVA_CONFIRMADA: 'reserva.confirmada',
+      RESERVA_MODIFICADA: 'reserva.modificada',
+      RESERVA_CANCELADA: 'reserva.cancelada',
+      RESERVA_ACTIVADA: 'reserva.activada',
+      RESERVA_VENCIDA: 'reserva.vencida'
+    };
+    const routingKey = routingKeyMap[evento.tipo_evento] || 'reserva.evento';
+
+    try {
+      await rabbitClient.publishEvent(routingKey, { ...evento, requestId });
+    } catch {
+      // Ignorar error de broker (no bloqueante)
+    }
+
+    // 2. Modo mock en tests/desarrollo
     if (config.services.useExternalMocks) {
       console.log(`[M8Client Mock] Notificación enviada: ${evento.tipo_evento} para reserva ${evento.reserva_id}`);
       return;
     }
 
+    // 3. Fallback síncrono HTTP hacia M8
     const url = `${config.services.m8NotificacionesUrl}/api/v1/notificaciones/eventos`;
     try {
       await HttpClient.request(url, {

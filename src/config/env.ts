@@ -44,5 +44,16 @@ export const config = {
     m7TarifasUrl: process.env.M7_TARIFAS_URL || 'http://localhost:8087',
     m8NotificacionesUrl: process.env.M8_NOTIFICACIONES_URL || 'http://localhost:8088',
     useExternalMocks: process.env.USE_EXTERNAL_MOCKS === 'true' || process.env.NODE_ENV === 'test'
+  },
+
+  redis: {
+    url: process.env.REDIS_URL || 'redis://localhost:6379',
+    ttlTarifaSegundos: parseInt(process.env.REDIS_TTL_TARIFA_SEGUNDOS || '600', 10),
+    ttlReservaSegundos: parseInt(process.env.REDIS_TTL_RESERVA_SEGUNDOS || '60', 10)
+  },
+
+  rabbitmq: {
+    url: process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672',
+    exchange: process.env.RABBITMQ_EXCHANGE || 'reservas.events'
   }
 };

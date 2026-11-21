@@ -125,6 +125,7 @@ describe('Ciclo de Vida de Reservas (RF-9.1, RF-9.2, RF-9.3, RF-9.4, RF-9.5, RF-
     expect(res.headers['x-request-id']).toBe('req-trace-test-01');
     const reserva = res.body.reserva || res.body;
     expect(reserva.id).toBeDefined();
+    expect(res.headers['location']).toBe(`/reservas/${reserva.id}`);
     expect(reserva.estado).toBe('CONFIRMADA');
     expect(reserva.clienteId).toBe(clienteId);
     expect(reserva.tipoVehiculo).toBe('AUTO');
@@ -191,6 +192,21 @@ describe('Ciclo de Vida de Reservas (RF-9.1, RF-9.2, RF-9.3, RF-9.4, RF-9.5, RF-
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThanOrEqual(1);
     expect(res.body.some((r: any) => r.id === reservaCreadaId)).toBe(true);
+    expect(res.headers['x-total-count']).toBeDefined();
+  });
+
+  it('Listar reservas con paginación (page, size) y encabezados REST (DS-04)', async () => {
+    const res = await request(app)
+      .get(`/reservas?clienteId=${clienteId}&page=1&size=1`)
+      .set('Authorization', `Bearer ${tokenCliente}`);
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBe(1);
+    expect(res.headers['x-total-count']).toBeDefined();
+    expect(res.headers['x-page']).toBe('1');
+    expect(res.headers['x-page-size']).toBe('1');
+    expect(res.headers['x-total-pages']).toBeDefined();
   });
 
   it('Listar reservas de un cliente con rol de backend reservas-be (200 sin bloqueo por ID)', async () => {

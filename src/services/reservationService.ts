@@ -16,6 +16,7 @@ import { JwtUserPayload } from '../types/auth';
 import { isAuthorizedPrivilegedUser } from '../middlewares/auth';
 import { AppError } from '../types/problem';
 import { config } from '../config/env';
+import { redisClient } from '../config/redis';
 import {
   reservasCancelacionesCounter,
   reservasCreadasCounter,
@@ -188,7 +189,29 @@ export class ReservationService {
    * Consultar reserva por ID
    */
   public static async obtenerPorId(id: string, user: JwtUserPayload): Promise<ReservaDTO> {
-    const reserva = await ReservationRepository.obtenerPorId(id);
+    const cacheKey = `cache:reserva:${id}`;
+    let reserva: ReservaDTO | null = null;
+
+    try {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) {
+        reserva = JSON.parse(cached) as ReservaDTO;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    if (!reserva) {
+      reserva = await ReservationRepository.obtenerPorId(id);
+      if (reserva) {
+        try {
+          await redisClient.set(cacheKey, JSON.stringify(reserva), config.redis.ttlReservaSegundos);
+        } catch {
+          // Ignore cache write error
+        }
+      }
+    }
+
     if (!reserva) {
       throw new AppError({
         status: 404,
@@ -320,6 +343,9 @@ export class ReservationService {
       });
     }
 
+    // Invalidar caché en Redis (RNF-11)
+    await redisClient.del(`cache:reserva:${id}`).catch(() => {});
+
     // Registrar en Historial (RF-9.12)
     await HistoryRepository.registrar({
       reservaId: id,
@@ -419,6 +445,9 @@ export class ReservationService {
         detail: 'No se pudo registrar la cancelación de la reserva.'
       });
     }
+
+    // Invalidar caché en Redis (RNF-11)
+    await redisClient.del(`cache:reserva:${id}`).catch(() => {});
 
     // Registrar en Historial
     await HistoryRepository.registrar({

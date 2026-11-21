@@ -2,6 +2,7 @@ import { M7Client, M7EstimarTarifaRequest, M7ProcesarCancelacionRequest } from '
 import { HttpClient } from '../../src/clients/httpClient';
 import { config } from '../../src/config/env';
 import { AppError } from '../../src/types/problem';
+import { redisClient } from '../../src/config/redis';
 
 describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', () => {
   const originalUseExternalMocks = config.services.useExternalMocks;
@@ -21,7 +22,12 @@ describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', ()
     minutos_anticipacion: 120
   };
 
+  beforeEach(() => {
+    redisClient.clearMemory();
+  });
+
   afterEach(() => {
+    redisClient.clearMemory();
     jest.restoreAllMocks();
     config.services.useExternalMocks = originalUseExternalMocks;
   });
