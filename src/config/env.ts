@@ -5,12 +5,16 @@ export const config = {
   port: parseInt(process.env.PORT || '8089', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
 
+  cors: {
+    origin: process.env.CORS_ORIGIN || '*'
+  },
+
   database: {
-    url: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/m9_reservas',
+    url: process.env.DATABASE_URL || '',
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT || '5432', 10),
     user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || 'postgres',
+    password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'm9_reservas'
   },
 
@@ -18,15 +22,18 @@ export const config = {
     url: process.env.KEYCLOAK_URL || 'http://localhost:8080',
     realm: process.env.KEYCLOAK_REALM || 'ds-2026-realm',
     clientId: process.env.KEYCLOAK_CLIENT_ID || 'grupo-08',
-    clientSecret: process.env.KEYCLOAK_CLIENT_SECRET || 'a57e2c91-6d43-4f08-b315-82c9e7a14630',
+    clientSecret: process.env.KEYCLOAK_CLIENT_SECRET || '',
     issuer: process.env.KEYCLOAK_ISSUER || 'http://localhost:8080/realms/ds-2026-realm',
+    tokenUri:
+      process.env.KEYCLOAK_TOKEN_URI ||
+      `${process.env.KEYCLOAK_URL || 'http://localhost:8080'}/realms/${process.env.KEYCLOAK_REALM || 'ds-2026-realm'}/protocol/openid-connect/token`,
     jwksUri:
       process.env.KEYCLOAK_JWKS_URI ||
       `${process.env.KEYCLOAK_ISSUER || 'http://localhost:8080/realms/ds-2026-realm'}/protocol/openid-connect/certs`
   },
 
   jwt: {
-    secret: process.env.JWT_SECRET || 'clave-secreta-desarrollo-compartida-utn-frre-m9',
+    secret: process.env.JWT_SECRET || '',
     issuer: process.env.JWT_ISSUER || 'utn-frre-arquitectura',
     audience: process.env.JWT_AUDIENCE || 'utn-frre-ecosistema'
   },
@@ -37,13 +44,21 @@ export const config = {
     freeCancellationMinutes: parseInt(process.env.VENTANA_CANCELACION_SIN_CARGO_MINUTOS || '60', 10)
   },
 
+  scheduler: {
+    intervalMs: parseInt(process.env.SCHEDULER_INTERVAL_MS || '30000', 10),
+    activationWindowMinutes: parseInt(process.env.ACTIVACION_VENTANA_MINUTOS || '20', 10),
+    reminderWindowMinutes: parseInt(process.env.RECORDATORIO_VENTANA_MINUTOS || '60', 10)
+  },
+
   services: {
     m2ClientesUrl: process.env.M2_CLIENTES_URL || 'http://localhost:8082',
     m4UbicacionUrl: process.env.M4_UBICACION_URL || 'http://localhost:8084',
     m5DespachoUrl: process.env.M5_DESPACHO_URL || 'http://localhost:8085',
     m7TarifasUrl: process.env.M7_TARIFAS_URL || 'http://localhost:8087',
     m8NotificacionesUrl: process.env.M8_NOTIFICACIONES_URL || 'http://localhost:8088',
-    useExternalMocks: process.env.USE_EXTERNAL_MOCKS === 'true' || process.env.NODE_ENV === 'test'
+    useExternalMocks:
+      process.env.USE_EXTERNAL_MOCKS !== 'false' &&
+      (process.env.USE_EXTERNAL_MOCKS === 'true' || process.env.NODE_ENV === 'test')
   },
 
   redis: {
@@ -53,7 +68,7 @@ export const config = {
   },
 
   rabbitmq: {
-    url: process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672',
+    url: process.env.RABBITMQ_URL || 'amqp://localhost:5672',
     exchange: process.env.RABBITMQ_EXCHANGE || 'reservas.events'
   }
 };

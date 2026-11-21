@@ -1,5 +1,6 @@
-import express, { Application } from 'express';
+import express, { Application, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { config } from './config/env';
 import { requestIdMiddleware } from './middlewares/requestId';
 import { errorHandler } from './middlewares/errorHandler';
 import { notFoundHandler } from './middlewares/notFoundHandler';
@@ -10,9 +11,24 @@ import docRoutes from './routes/docRoutes';
 export const createApp = (): Application => {
   const app = express();
 
+  app.disable('x-powered-by');
+
+  // Encabezados básicos de seguridad HTTP (RNF-12)
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-XSS-Protection', '0');
+    next();
+  });
+
   // Middlewares globales
-  app.use(cors());
-  app.use(express.json());
+  const corsOrigin =
+    config.cors.origin === '*'
+      ? '*'
+      : config.cors.origin.split(',').map((o) => o.trim());
+  app.use(cors({ origin: corsOrigin }));
+  app.use(express.json({ limit: '100kb' }));
   app.use(requestIdMiddleware);
 
   // Rutas

@@ -109,6 +109,7 @@ export const authenticateToken = async (
     const roles = extractAndNormalizeRoles(decoded);
 
     const payload: JwtUserPayload = {
+      ...decoded,
       iss: typeof decoded.iss === 'string' ? decoded.iss : undefined,
       aud:
         Array.isArray(decoded.aud) || typeof decoded.aud === 'string'
@@ -116,8 +117,7 @@ export const authenticateToken = async (
           : undefined,
       sub: String(decoded.sub || ''),
       roles,
-      exp: typeof decoded.exp === 'number' ? decoded.exp : undefined,
-      ...decoded
+      exp: typeof decoded.exp === 'number' ? decoded.exp : undefined
     };
 
     req.user = payload;
@@ -201,9 +201,11 @@ export const requireRoles = (allowedRoles: UserRole[]) => {
       );
     }
 
-    // 1. Si la ruta admite algún rol de servicio y el usuario posee un rol de servicio, autorizar
-    const routeAllowsService = allowedRoles.some((ar) => isServiceRole(ar));
-    if (routeAllowsService && isServiceUser(req.user)) {
+    // 1. Si la ruta especifica roles explícitos *-be, aplicar mínimo privilegio (solo coincidencia directa).
+    //    Solo si la ruta usa únicamente el comodín genérico 'SERVICIO' sin restringir a *-be específicos, aceptar cualquier *-be.
+    const routeAllowsGenericService = allowedRoles.some((ar) => ar.trim().toLowerCase() === 'servicio');
+    const routeSpecifiesExplicitBeRoles = allowedRoles.some((ar) => ar.trim().toLowerCase().endsWith('-be'));
+    if (routeAllowsGenericService && !routeSpecifiesExplicitBeRoles && isServiceUser(req.user)) {
       return next();
     }
 
@@ -228,25 +230,4 @@ export const requireRoles = (allowedRoles: UserRole[]) => {
 
     next();
   };
-};
-
-export const generateDevToken = (
-  sub: string,
-  roles: UserRole[],
-  expiresIn: string = '24h'
-): string => {
-  return jwt.sign(
-    {
-      iss: config.keycloak.issuer,
-      aud: config.keycloak.clientId,
-      sub,
-      roles,
-      realm_access: { roles },
-      resource_access: {
-        [config.keycloak.clientId]: { roles }
-      }
-    },
-    config.jwt.secret,
-    { algorithm: 'HS256', expiresIn: expiresIn as any }
-  );
 };

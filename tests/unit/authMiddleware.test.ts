@@ -136,6 +136,41 @@ describe('Auth Middleware con Keycloak JWKS (RS256) y Normalización de Roles', 
       expect(error.status).toBe(401);
       expect(error.detail).toContain('jwt issuer invalid');
     });
+
+    it('debe preservar todos los roles unificados sin que ...decoded sobrescriba payload.roles', async () => {
+      const token = createTestToken('user-keycloak-001', ['CLIENTE'], '1h', {
+        realmRoles: ['OPERADOR'],
+        clientRoles: ['reservas-be']
+      });
+      (mockRequest.header as jest.Mock).mockReturnValue(`Bearer ${token}`);
+
+      await authenticateToken(mockRequest as Request, mockResponse as Response, nextFunction);
+
+      expect(nextFunction).toHaveBeenCalledWith();
+      expect(mockRequest.user?.roles).toEqual(
+        expect.arrayContaining(['CLIENTE', 'OPERADOR', 'reservas-be'])
+      );
+    });
+
+    it('debe normalizar roles a array aunque decoded.roles venga como string único', async () => {
+      const stringRoleToken = jwt.sign(
+        {
+          iss: config.keycloak.issuer,
+          aud: config.keycloak.clientId,
+          sub: 'conductor-legacy',
+          roles: 'CONDUCTOR'
+        },
+        testKeyPair.privateKey,
+        { algorithm: 'RS256', keyid: TEST_KID, expiresIn: '1h' }
+      );
+      (mockRequest.header as jest.Mock).mockReturnValue(`Bearer ${stringRoleToken}`);
+
+      await authenticateToken(mockRequest as Request, mockResponse as Response, nextFunction);
+
+      expect(nextFunction).toHaveBeenCalledWith();
+      expect(Array.isArray(mockRequest.user?.roles)).toBe(true);
+      expect(mockRequest.user?.roles).toEqual(['CONDUCTOR']);
+    });
   });
 
   describe('Mapeo y Normalización de Roles (extractAndNormalizeRoles)', () => {
@@ -249,6 +284,24 @@ describe('Auth Middleware con Keycloak JWKS (RS256) y Normalización de Roles', 
 
       // 3. Probar con clientes-be
       mockRequest.user = { sub: 'service-account-grupo-01', roles: ['clientes-be'] };
+      middleware(mockRequest as Request, mockResponse as Response, nextFunction);
+      expect(nextFunction).toHaveBeenCalledWith();
+    });
+
+    it('debe aplicar mínimo privilegio cuando una ruta especifica roles *-be concretos', () => {
+      const middleware = requireRoles(['SERVICIO', 'solicitud-be', 'reservas-be']);
+
+      // tarifas-be NO está autorizado en la ruta de despacho M5
+      mockRequest.user = { sub: 'service-account-grupo-06', roles: ['tarifas-be'] };
+      middleware(mockRequest as Request, mockResponse as Response, nextFunction);
+      expect(nextFunction).toHaveBeenCalledTimes(1);
+      const error = nextFunction.mock.calls[0][0] as unknown as AppError;
+      expect(error).toBeInstanceOf(AppError);
+      expect(error.status).toBe(403);
+
+      // solicitud-be SÍ está autorizado
+      nextFunction.mockClear();
+      mockRequest.user = { sub: 'service-account-grupo-04', roles: ['solicitud-be'] };
       middleware(mockRequest as Request, mockResponse as Response, nextFunction);
       expect(nextFunction).toHaveBeenCalledWith();
     });
