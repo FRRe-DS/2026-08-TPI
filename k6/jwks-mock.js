@@ -56,6 +56,18 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (url.pathname.endsWith('/token') && req.method === 'POST') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        access_token: signJwt('service-account-grupo-08', ['reservas-be', 'SERVICIO']),
+        expires_in: 3600,
+        token_type: 'Bearer',
+      })
+    );
+    return;
+  }
+
   if (url.pathname === '/token') {
     const sub = url.searchParams.get('sub') || 'cliente-k6-1';
     const rolesParam = url.searchParams.get('roles') || 'CLIENTE';

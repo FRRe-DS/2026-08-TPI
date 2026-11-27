@@ -1,0 +1,167 @@
+services:
+  otel-lgtm:
+    image: grafana/otel-lgtm:latest
+    ports:
+      - "3005:3000"
+      - "4317:4317"
+      - "4318:4318"
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: m9_reservas
+    volumes:
+      - ./sql/01_init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d m9_reservas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  jwks-mock:
+    image: node:24-alpine
+    environment:
+      PORT: 8080
+      KEYCLOAK_ISSUER: http://localhost:8080/realms/ds-2026-realm
+      KEYCLOAK_CLIENT_ID: grupo-08
+    volumes:
+      - ./k6/jwks-mock.js:/app/jwks-mock.js:ro
+    command: ["node", "/app/jwks-mock.js"]
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Módulo 2 real (Clientes) + MongoDB
+  m2-mongo:
+    image: mongo:7
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  m2-clientes:
+    image: ghcr.io/frre-ds/2026-01-tpi-api:sha-294248e
+    environment:
+      MONGO_URL: mongodb://m2-mongo:27017
+      MONGO_DB: m2_clientes_db
+      JWKS_URL: http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+      JWT_ISSUER: ""
+      JWT_AUDIENCE: ""
+      EXIGIR_SCOPES: "false"
+      CORS_ORIGINS: "*"
+    ports:
+      - "8082:8000"
+    depends_on:
+      m2-mongo:
+        condition: service_healthy
+      jwks-mock:
+        condition: service_healthy
+
+  # Módulo 7 real (Tarifas y Pagos) + MySQL
+  m7-mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: m7
+      MYSQL_USER: m7
+      MYSQL_PASSWORD: admin
+    volumes:
+      - ./k6/m7-init.sql:/docker-entrypoint-initdb.d/01-m7.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-um7", "-padmin"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  m7-tarifas:
+    image: ghcr.io/frre-ds/2026-11-tpi/m7-grupo11:7f0d5f278dbd34a22def7870df630d740d2b351f
+    environment:
+      DB_HOST: m7-mysql
+      DB_PORT: 3306
+      MYSQL_USER: m7
+      MYSQL_PASSWORD: admin
+      MYSQL_DATABASE: m7
+      AUTH_DISABLED: "true"
+    ports:
+      - "8087:8000"
+    depends_on:
+      m7-mysql:
+        condition: service_healthy
+
+  # Mocks OpenAPI para M4, M5 y M8 + Proxy de rutas /api/v1 -> M7 real
+  openapi-mocks:
+    image: node:24-alpine
+    environment:
+      PORT: 8090
+      M7_REAL_URL: http://m7-tarifas:8000
+    volumes:
+      - ./k6/openapi-mocks.js:/app/openapi-mocks.js:ro
+    command: ["node", "/app/openapi-mocks.js"]
+    depends_on:
+      - m7-tarifas
+
+  # Módulo 9 (Grupo 8) integrado con M2/M7 reales y mocks OpenAPI
+  m9-reservas:
+    image: ghcr.io/frre-ds/m9_g8:latest
+    environment:
+      PORT: 8089
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/m9_reservas
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      KEYCLOAK_ISSUER: http://localhost:8080/realms/ds-2026-realm
+      KEYCLOAK_CLIENT_ID: grupo-08
+      KEYCLOAK_CLIENT_SECRET: mock-secret
+      KEYCLOAK_JWKS_URI: http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+      KEYCLOAK_TOKEN_URI: http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/token
+      ANTICIPACION_MINIMA_MINUTOS: 30
+      ANTICIPACION_MAXIMA_DIAS: 30
+      M2_CLIENTES_URL: http://m2-clientes:8000
+      M4_UBICACION_URL: http://openapi-mocks:8090
+      M5_DESPACHO_URL: http://openapi-mocks:8090
+      M7_TARIFAS_URL: http://openapi-mocks:8090
+      M8_NOTIFICACIONES_URL: http://openapi-mocks:8090
+      USE_EXTERNAL_MOCKS: "false"
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: m9-reservas-grupo-08
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "8089:8089"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      jwks-mock:
+        condition: service_healthy
+      m2-clientes:
+        condition: service_started
+      m7-tarifas:
+        condition: service_started
+      openapi-mocks:
+        condition: service_started

@@ -142,3 +142,31 @@
 - **Siguiente acción:**
   1. Desplegar la imagen en entorno cloud conectada a Grafana Cloud y ejecutar las pruebas finales de k6 (50, 100, 500 y 1000 VUs) para la presentación del 30/11.
 
+---
+
+### Entrada 6 — 27/11/2026 (Integración con imágenes reales de M2 y M7 + mocks OpenAPI de M4, M5 y M8)
+
+- **Fecha:** 27/11/2026
+- **Responsable/s:** Equipo DevOps (Grupo 03)
+- **Módulo:** M9 — Reservas de Viajes (integrado con M2 y M7)
+- **Objetivo:** Validar M9 (`ghcr.io/frre-ds/m9_g8:latest`) con `USE_EXTERNAL_MOCKS="false"` conectado a las imágenes Docker reales publicadas de **M2 (Clientes)** y **M7 (Tarifas)**, cubriendo M4, M5 y M8 mediante un servicio de mocks externos según contrato OpenAPI.
+- **Tarea ejecutada:**
+  1. **Inspección de imágenes GHCR externas:** Se descargaron e inspeccionaron `ghcr.io/frre-ds/2026-01-tpi-api:sha-294248e` (M2: FastAPI + MongoDB + JWKS) y `ghcr.io/frre-ds/2026-11-tpi/m7-grupo11:7f0d5f278dbd34a22def7870df630d740d2b351f` (M7: FastAPI + MySQL).
+  2. **Orquestación integrada (`docker-compose.integrado.yml`):** Se configuró el stack completo con:
+     - `m9-reservas` (`m9_g8:latest`) + PostgreSQL 16 + Redis 7 + RabbitMQ 3 + `otel-lgtm` (Grafana).
+     - `m2-clientes` + `m2-mongo` + `jwks-mock` (con endpoint `/token` OAuth2 `client_credentials` para tokens M2M entre M9 y M2).
+     - `m7-tarifas` + `m7-mysql` (con `k6/m7-init.sql` para inicializar tablas y parámetros de tarifa `auto`/`moto`).
+     - `openapi-mocks` (`k6/openapi-mocks.js`): mocks OpenAPI para M4 (`/api/v1/ubicaciones/validar-estimar`), M5 (`/api/v1/solicitudes`) y M8 (`/api/v1/notificaciones/eventos`), además de proxy adaptador `/api/v1/tarifas/*` hacia M7 real.
+  3. **Prueba integrada end-to-end:** Se creó el perfil del cliente en M2 (`POST /api/v1/clientes` → `201`), y se ejecutó `POST /reservas` en M9 (`201 CONFIRMADA` con `tarifaEstimada: 4965 ARS` calculada por M7 real) y `GET /reservas/:id` (`200`).
+- **Decisiones / acuerdos con Desarrollo:**
+  - Acordar con la cátedra el uso de imágenes reales para los módulos ya publicados (M2 y M7) y mocks externos del contrato OpenAPI para los módulos aún sin imagen (M4, M5 y M8).
+- **Repositorio / Issue / PR:**
+  - Rama: `main`
+  - Archivos agregados/modificados: `docker-compose.integrado.yml`, `k6/openapi-mocks.js`, `k6/m7-init.sql`, `k6/jwks-mock.js`, `bitacora.md`.
+- **Evidencia (URL, captura o reporte):**
+  - Respuestas verificadas en stack integrado: `M2 create: 201`, `POST /reservas: 201 (tarifaEstimada: 4965 ARS)`, `GET /reservas/:id: 200`.
+- **Resultado:** Integración real de M9 con M2 (MongoDB) y M7 (MySQL) + mocks OpenAPI externos funcionando en Docker Compose.
+- **Dificultad o bloqueo:** M2 exige `clienteId` UUID y validación JWT M2M (resuelto añadiendo `/token` en `jwks-mock.js`), y M7 no inicializaba sus tablas ni parámetros en MySQL al arrancar y exponía `/tarifas/estimar` con `tiempo_min` en lugar de `/api/v1/tarifas/estimar` con `tiempo_estimado_min` (resuelto con `k6/m7-init.sql` y el adaptador en `k6/openapi-mocks.js`).
+- **Siguiente acción:**
+  1. Utilizar `docker-compose.integrado.yml` como base para el despliegue en cloud y la demostración del lunes 30/11.
+
