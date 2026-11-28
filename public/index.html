@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M9 Reservas — Consola de Pruebas & Cliente UI</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <span class="prompt">&gt;_</span>
+      <h1>M9 :: RESERVAS DE VIAJES [GRUPO 8]</h1>
+      <span class="tag">TP2 / RNF-15</span>
+    </div>
+    <div class="topbar-controls">
+      <label class="inline-field">
+        <span>API_URL</span>
+        <input id="apiBaseUrl" type="text" value="" placeholder="http://localhost:8089" />
+      </label>
+      <button id="btnHealth" class="btn btn-primary" type="button">GET /health</button>
+      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noreferrer">Swagger /docs</a>
+    </div>
+  </header>
+
+  <!-- Banner global de estado (RNF-15: espera, confirmación, rechazo, cancelación, error y recuperación) -->
+  <section id="statusBanner" class="status-banner status-idle" aria-live="polite">
+    <div class="status-left">
+      <span id="statusBadge" class="badge">LISTO</span>
+      <span id="statusMessage">Conectá un token JWT o consultá /health para comenzar las pruebas.</span>
+    </div>
+    <div class="status-actions">
+      <button id="btnRetryLast" class="btn btn-sm btn-warn hidden" type="button">↻ Reintentar última operación</button>
+    </div>
+  </section>
+
+  <!-- Panel de salud de infraestructura (Postgres, Redis, RabbitMQ) -->
+  <section class="card health-bar">
+    <div class="health-item">
+      <span class="label">HTTP /health:</span>
+      <span id="healthHttp" class="pill pill-muted">sin consultar</span>
+    </div>
+    <div class="health-item">
+      <span class="label">PostgreSQL:</span>
+      <span id="healthDb" class="pill pill-muted">-</span>
+    </div>
+    <div class="health-item">
+      <span class="label">Redis (RNF-11):</span>
+      <span id="healthRedis" class="pill pill-muted">-</span>
+    </div>
+    <div class="health-item">
+      <span class="label">RabbitMQ (RNF-10):</span>
+      <span id="healthRabbit" class="pill pill-muted">-</span>
+    </div>
+    <div class="health-item">
+      <span class="label">Último X-Request-Id:</span>
+      <code id="lastRequestId">-</code>
+    </div>
+  </section>
+
+  <main class="grid-layout">
+    <!-- COLUMNA IZQUIERDA -->
+    <div class="col">
+      <!-- 1. AUTENTICACIÓN KEYCLOAK / JWKS RS256 -->
+      <section class="card">
+        <div class="card-header">
+          <h2>1. Autenticación JWT (Keycloak RS256 / JWKS)</h2>
+          <span id="jwtState" class="pill pill-muted">Sin token</span>
+        </div>
+
+        <div class="form-row">
+          <label>
+            <span>Bearer Token (pegar JWT de Keycloak o jwks-mock)</span>
+            <textarea id="jwtToken" rows="3" placeholder="eyJhbGciOiJSUzI1NiIs..."></textarea>
+          </label>
+        </div>
+
+        <div class="jwt-decoded" id="jwtDecoded">
+          <div><strong>sub:</strong> <code id="jwtSub">-</code></div>
+          <div><strong>roles:</strong> <code id="jwtRoles">-</code></div>
+          <div><strong>iss:</strong> <code id="jwtIss">-</code></div>
+          <div><strong>exp:</strong> <code id="jwtExp">-</code></div>
+        </div>
+
+        <details class="subpanel">
+          <summary>Helper rápido para jwks-mock (puerto 8080)</summary>
+          <div class="form-grid-2">
+            <label>
+              <span>JWKS Mock URL</span>
+              <input id="jwksMockUrl" type="text" value="http://localhost:8080" />
+            </label>
+            <label>
+              <span>sub (clienteId / actor)</span>
+              <input id="mockSub" type="text" value="cliente-prueba-01" />
+            </label>
+            <label>
+              <span>roles (separados por coma)</span>
+              <select id="mockRolePreset">
+                <option value="CLIENTE">CLIENTE</option>
+                <option value="OPERADOR">OPERADOR</option>
+                <option value="CONDUCTOR">CONDUCTOR</option>
+                <option value="SERVICIO">SERVICIO</option>
+                <option value="solicitud-be">solicitud-be (M5)</option>
+                <option value="reservas-be">reservas-be (M9)</option>
+                <option value="tarifas-be">tarifas-be (probar 403 en /despacho)</option>
+              </select>
+            </label>
+            <label>
+              <span>X-Request-Id manual (opcional)</span>
+              <input id="customRequestId" type="text" placeholder="ej: test-traza-01" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btnCopyCurlToken" class="btn btn-ghost" type="button">Copiar curl para generar token</button>
+            <button id="btnClearToken" class="btn btn-danger-outline" type="button">Limpiar token (probar 401)</button>
+          </div>
+          <pre id="curlTokenPreview" class="code-mini"></pre>
+        </details>
+      </section>
+
+      <!-- 2. CREAR RESERVA (POST /reservas) -->
+      <section class="card">
+        <div class="card-header">
+          <h2>2. Crear Reserva (POST /reservas)</h2>
+          <div class="btn-row-tight">
+            <button id="btnNewIdemp" class="btn btn-sm btn-ghost" type="button">Nuevo UUID</button>
+            <button id="btnReuseIdemp" class="btn btn-sm btn-ghost" type="button">Reusar última clave</button>
+          </div>
+        </div>
+
+        <form id="formCreate">
+          <div class="form-grid-2">
+            <label>
+              <span>clienteId</span>
+              <input id="createClienteId" type="text" value="cliente-prueba-01" required />
+            </label>
+            <label>
+              <span>claveIdempotencia (UUID)</span>
+              <input id="createIdempKey" type="text" required />
+            </label>
+            <label>
+              <span>tipoVehiculo</span>
+              <select id="createTipoVehiculo">
+                <option value="AUTO">AUTO</option>
+                <option value="MOTO">MOTO</option>
+              </select>
+            </label>
+            <label>
+              <span>zonaHoraria (IANA)</span>
+              <input id="createZonaHoraria" type="text" value="America/Argentina/Buenos_Aires" required />
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label>
+              <span>fechaHora (ISO 8601 con zona/offset)</span>
+              <input id="createFechaHora" type="text" required />
+            </label>
+            <div class="btn-row-tight">
+              <button type="button" class="btn btn-xs btn-ghost" data-offset-min="120">+2 hs (normal)</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-offset-min="40">+40 min (cancelación tardía)</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-offset-min="15">+15 min (probar 422)</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-offset-min="-10">-10 min (pasado 422)</button>
+            </div>
+          </div>
+
+          <fieldset class="coords-box">
+            <legend>Origen</legend>
+            <div class="form-grid-3">
+              <label class="span-3">
+                <span>Dirección</span>
+                <input id="origenDir" type="text" value="French 414, Resistencia, Chaco" required />
+              </label>
+              <label>
+                <span>Latitud</span>
+                <input id="origenLat" type="number" step="0.0001" value="-27.4514" required />
+              </label>
+              <label>
+                <span>Longitud</span>
+                <input id="origenLng" type="number" step="0.0001" value="-58.9867" required />
+              </label>
+              <label>
+                <span>Alias (opc.)</span>
+                <input id="origenAlias" type="text" value="UTN FRRe" />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="coords-box">
+            <legend>Destino</legend>
+            <div class="form-grid-3">
+              <label class="span-3">
+                <span>Dirección</span>
+                <input id="destinoDir" type="text" value="Terminal de Ómnibus, Resistencia" required />
+              </label>
+              <label>
+                <span>Latitud</span>
+                <input id="destinoLat" type="number" step="0.0001" value="-27.4606" required />
+              </label>
+              <label>
+                <span>Longitud</span>
+                <input id="destinoLng" type="number" step="0.0001" value="-58.9839" required />
+              </label>
+              <label>
+                <span>Alias (opc.)</span>
+                <input id="destinoAlias" type="text" value="Terminal" />
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary">POST /reservas</button>
+            <button id="btnPresetOutOfBounds" type="button" class="btn btn-sm btn-ghost">Preset fuera cobertura (422)</button>
+            <button id="btnPresetSameOriginDest" type="button" class="btn btn-sm btn-ghost">Preset origen=destino (400)</button>
+            <button id="btnPresetValidCoords" type="button" class="btn btn-sm btn-ghost">Reset Resistencia</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <!-- COLUMNA DERECHA -->
+    <div class="col">
+      <!-- 3. LISTAR & CONSULTAR RESERVAS (DS-04 PAGINACIÓN + REDIS CACHE) -->
+      <section class="card">
+        <div class="card-header">
+          <h2>3. Consultar y Listar Reservas (DS-04 & Redis)</h2>
+          <span id="paginationInfo" class="pill pill-muted">sin listar</span>
+        </div>
+
+        <div class="form-grid-4">
+          <label class="span-2">
+            <span>clienteId</span>
+            <input id="listClienteId" type="text" value="cliente-prueba-01" />
+          </label>
+          <label>
+            <span>page</span>
+            <input id="listPage" type="number" min="1" value="1" />
+          </label>
+          <label>
+            <span>size (1..100)</span>
+            <input id="listSize" type="number" min="1" max="100" value="5" />
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnList" class="btn btn-primary" type="button">GET /reservas (paginado)</button>
+          <button id="btnPrevPage" class="btn btn-sm btn-ghost" type="button">← Anterior</button>
+          <button id="btnNextPage" class="btn btn-sm btn-ghost" type="button">Siguiente →</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="form-grid-3">
+          <label class="span-2">
+            <span>Consultar por ID (GET /reservas/:id)</span>
+            <input id="lookupId" type="text" placeholder="UUID de reserva (o texto inválido para probar 400)" />
+          </label>
+          <div class="align-end">
+            <button id="btnGetById" class="btn btn-ghost full-width" type="button">GET /:id</button>
+          </div>
+        </div>
+
+        <div id="reservationsList" class="list-container">
+          <p class="muted">Aún no hay reservas listadas. Creá una o tocá "GET /reservas".</p>
+        </div>
+      </section>
+
+      <!-- 4. OPERACIONES SOBRE RESERVA SELECCIONADA (PATCH, CANCELAR, ACTIVAR, WEBHOOK, HISTORIAL, CONCURRENCIA) -->
+      <section class="card">
+        <div class="card-header">
+          <h2>4. Ciclo de Vida & Pruebas de Concurrencia (RNF-08)</h2>
+          <code id="selectedIdBadge">Ninguna seleccionada</code>
+        </div>
+
+        <div id="selectedSummary" class="selected-box muted">
+          Seleccioná una reserva de la lista o ingresá un UUID arriba para operar.
+        </div>
+
+        <div class="tabs">
+          <button type="button" class="tab active" data-tab="tabPatch">PATCH Modificar</button>
+          <button type="button" class="tab" data-tab="tabCancel">POST Cancelar</button>
+          <button type="button" class="tab" data-tab="tabActivate">Activar & Webhook M5</button>
+          <button type="button" class="tab" data-tab="tabHistory">GET Historial</button>
+        </div>
+
+        <!-- TAB PATCH -->
+        <div id="tabPatch" class="tab-panel active">
+          <div class="form-grid-2">
+            <label>
+              <span>Nuevo tipoVehiculo (opc.)</span>
+              <select id="patchTipoVehiculo">
+                <option value="">-- sin cambio --</option>
+                <option value="AUTO">AUTO</option>
+                <option value="MOTO">MOTO</option>
+              </select>
+            </label>
+            <label>
+              <span>Nueva zonaHoraria (opc., se puede enviar sola)</span>
+              <input id="patchZonaHoraria" type="text" placeholder="ej: America/Argentina/Cordoba" />
+            </label>
+            <label class="span-2">
+              <span>Nueva fechaHora ISO 8601 (opc.)</span>
+              <input id="patchFechaHora" type="text" placeholder="ej: 2026-12-01T18:00:00.000Z" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btnPatch" class="btn btn-primary" type="button">PATCH /reservas/:id</button>
+            <button id="btnPatchEmpty" class="btn btn-sm btn-ghost" type="button">Probar PATCH vacío {} (400)</button>
+          </div>
+        </div>
+
+        <!-- TAB CANCELAR -->
+        <div id="tabCancel" class="tab-panel">
+          <label>
+            <span>Motivo de cancelación (mín. 3 caracteres)</span>
+            <input id="cancelMotivo" type="text" value="Cambio de planes en prueba manual" />
+          </label>
+          <div class="btn-row">
+            <button id="btnCancel" class="btn btn-danger" type="button">POST /cancelar</button>
+            <button id="btnCancelParallel" class="btn btn-warn" type="button">⚡ 2x Cancelar en paralelo (RNF-08)</button>
+          </div>
+        </div>
+
+        <!-- TAB ACTIVAR + WEBHOOK -->
+        <div id="tabActivate" class="tab-panel">
+          <div class="btn-row">
+            <button id="btnActivate" class="btn btn-primary" type="button">POST /activar (OPERADOR/SERVICIO)</button>
+            <button id="btnActivateParallel" class="btn btn-warn" type="button">⚡ 2x Activar en paralelo (RNF-08)</button>
+          </div>
+          <div class="divider"></div>
+          <div class="form-grid-2">
+            <label>
+              <span>Webhook M5 resultado</span>
+              <select id="webhookResultado">
+                <option value="CONFIRMADA">CONFIRMADA (→ ACTIVADA)</option>
+                <option value="VENCIDA">VENCIDA (→ VENCIDA)</option>
+              </select>
+            </label>
+            <label>
+              <span>solicitud_id</span>
+              <input id="webhookSolicitudId" type="text" value="sol-m5-manual-001" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btnWebhook" class="btn btn-ghost" type="button">POST /despacho (requiere solicitud-be o SERVICIO)</button>
+          </div>
+        </div>
+
+        <!-- TAB HISTORIAL -->
+        <div id="tabHistory" class="tab-panel">
+          <div class="btn-row">
+            <button id="btnHistory" class="btn btn-primary" type="button">GET /reservas/:id/historial</button>
+          </div>
+          <div id="historyList" class="history-container">
+            <p class="muted">Tocá "GET /historial" para ver la trazabilidad completa.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- 5. CONSOLA HTTP EN VIVO -->
+  <section class="card console-card">
+    <div class="card-header">
+      <h2>5. Inspector HTTP & Headers (Terminal en vivo)</h2>
+      <button id="btnClearLog" class="btn btn-sm btn-ghost" type="button">Limpiar consola</button>
+    </div>
+    <div id="httpConsole" class="console-output"></div>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

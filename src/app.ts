@@ -1,4 +1,5 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
+import path from 'path';
 import cors from 'cors';
 import { config } from './config/env';
 import { requestIdMiddleware } from './middlewares/requestId';
@@ -35,6 +36,10 @@ export const createApp = (): Application => {
   app.use(healthRoutes);
   app.use(docRoutes);
   app.use('/reservas', reservationRoutes);
+
+  // Frontend estático responsivo (RNF-15 / consola de pruebas de integración)
+  const publicDir = path.join(__dirname, '../public');
+  app.use(express.static(publicDir));
 
   // Manejo de 404 y errores RFC 7807
   app.use(notFoundHandler);

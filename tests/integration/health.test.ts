@@ -23,6 +23,13 @@ describe('Health and Documentation Endpoints', () => {
     expect(res.text).toContain('openapi: 3.0.3');
   });
 
+  it('GET / debe servir el frontend responsivo de pruebas (200 text/html)', async () => {
+    const res = await request(app).get('/');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.text).toContain('M9 Reservas');
+  });
+
   it('Ruta inexistente debe retornar formato de error 404', async () => {
     const res = await request(app).get('/ruta-inexistente-xyz');
     expect(res.status).toBe(404);

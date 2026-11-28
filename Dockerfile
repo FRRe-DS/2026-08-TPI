@@ -30,6 +30,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/openapi.yaml ./
 COPY --from=builder /app/sql ./sql
+COPY public ./public
 
 EXPOSE 8089
 
