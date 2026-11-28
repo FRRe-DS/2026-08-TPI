@@ -23,6 +23,8 @@ export interface M7ProcesarCancelacionRequest {
   tarifa_estimada: number;
   cancelacion_tardia: boolean;
   minutos_anticipacion: number;
+  tipo_vehiculo?: TipoVehiculo;
+  motivo?: string;
 }
 
 export interface M7ProcesarCancelacionResponse {
@@ -31,6 +33,31 @@ export interface M7ProcesarCancelacionResponse {
   moneda: string;
   estado_financiero: 'SIN_CARGO' | 'CARGO_APLICADO';
   detalle: string;
+}
+
+interface M7EstimacionApiResponse {
+  regla_id?: string;
+  moneda?: string;
+  desglose?: {
+    tarifa_base?: number;
+    cargo_distancia?: number;
+    cargo_tiempo?: number;
+    multiplicador_demanda?: number;
+    total?: number;
+  };
+  tarifa_estimada?: number;
+  condiciones?: string;
+}
+
+interface M7CargoCancelacionApiResponse {
+  id?: string;
+  reserva_id?: string;
+  monto?: number;
+  cargo_aplicado?: number;
+  moneda?: string;
+  estado?: string;
+  estado_financiero?: 'SIN_CARGO' | 'CARGO_APLICADO';
+  detalle?: string;
 }
 
 export class M7Client {
@@ -66,13 +93,28 @@ export class M7Client {
     if (config.services.useExternalMocks) {
       response = this.mockEstimarTarifa(data);
     } else {
-      const url = `${config.services.m7TarifasUrl}/api/v1/tarifas/estimar`;
+      const url = `${config.services.m7TarifasUrl}/api/v1/tarifas/estimaciones`;
+      const m7Body: Record<string, unknown> = {
+        tipo_vehiculo: data.tipo_vehiculo.toLowerCase(),
+        distancia_km: data.distancia_km,
+        duracion_estimada_min: Math.max(1, Math.round(data.tiempo_estimado_min))
+      };
+      if (data.fecha_hora) {
+        m7Body.fecha_hora = data.fecha_hora;
+      }
+
       try {
-        response = await HttpClient.request<M7EstimarTarifaResponse>(url, {
+        const raw = await HttpClient.request<M7EstimacionApiResponse>(url, {
           method: 'POST',
-          body: data,
+          body: m7Body,
           requestId
         });
+        const total = Number(raw.desglose?.total ?? raw.tarifa_estimada ?? 0);
+        response = {
+          tarifa_estimada: total,
+          moneda: raw.moneda || 'ARS',
+          condiciones: raw.condiciones || 'Tarifa calculada por M7 según regla vigente.'
+        };
       } catch (err: unknown) {
         const status = (err as { status?: number }).status;
         if (status && status >= 400 && status < 500) {
@@ -107,14 +149,46 @@ export class M7Client {
       return this.mockProcesarCancelacion(data);
     }
 
-    const url = `${config.services.m7TarifasUrl}/api/v1/tarifas/cancelacion`;
+    // Según el contrato oficial de M7 (openapi-g6.yml), POST /api/v1/cargos-cancelacion
+    // solo se invoca cuando la cancelación lleva cargo (cancelación tardía).
+    if (!data.cancelacion_tardia) {
+      return {
+        reserva_id: data.reserva_id,
+        cargo_aplicado: 0,
+        moneda: 'ARS',
+        estado_financiero: 'SIN_CARGO',
+        detalle: 'Cancelación realizada dentro de la ventana permitida sin penalidad.'
+      };
+    }
+
+    const url = `${config.services.m7TarifasUrl}/api/v1/cargos-cancelacion`;
+    const m7Body = {
+      reserva_id: data.reserva_id,
+      cliente_id: data.cliente_id,
+      tipo_vehiculo: (data.tipo_vehiculo || 'AUTO').toLowerCase(),
+      metodo: 'tarjeta',
+      motivo: (data.motivo || `Cancelación tardía (${data.minutos_anticipacion} min antes del viaje)`).slice(0, 500)
+    };
+
     try {
-      const response = await HttpClient.request<M7ProcesarCancelacionResponse>(url, {
+      const raw = await HttpClient.request<M7CargoCancelacionApiResponse>(url, {
         method: 'POST',
-        body: data,
+        headers: {
+          'Idempotency-Key': `cancelacion-${data.reserva_id}`
+        },
+        body: m7Body,
         requestId
       });
-      return response;
+      const cargo = Number(raw.monto ?? raw.cargo_aplicado ?? 0);
+      return {
+        reserva_id: raw.reserva_id || data.reserva_id,
+        cargo_aplicado: cargo,
+        moneda: raw.moneda || 'ARS',
+        estado_financiero: raw.estado_financiero || (cargo > 0 ? 'CARGO_APLICADO' : 'SIN_CARGO'),
+        detalle:
+          raw.detalle ||
+          `Cargo por cancelación registrado en M7 (pago ${raw.id || 'N/A'}, estado ${raw.estado || 'pendiente'}).`
+      };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
       if (status && status >= 400 && status < 500) {

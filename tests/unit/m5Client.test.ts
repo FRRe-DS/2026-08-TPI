@@ -46,12 +46,33 @@ describe('M5Client - Pruebas de Fallback y Manejo de Errores (Corregido)', () =>
       }
     });
 
-    it('debe devolver la respuesta real del servicio M5 si este responde correctamente', async () => {
-      const mockRealResponse = { solicitud_id: 'sol-real-desde-m5-9999' };
-      jest.spyOn(HttpClient, 'request').mockResolvedValue(mockRealResponse);
+    it('debe enviar POST /solicitudes/desde-reserva con payload plano del contrato real de M5-G4', async () => {
+      const mockRealResponse = {
+        reserva_id: validPayload.reserva_id,
+        solicitud_id: 'sol-real-desde-m5-9999',
+        estado: 'pendiente'
+      };
+      const requestSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue(mockRealResponse);
 
       const response = await M5Client.activarSolicitud(validPayload, 'idempotency-key-123');
-      expect(response).toEqual(mockRealResponse);
+      expect(response).toEqual({ solicitud_id: 'sol-real-desde-m5-9999' });
+      expect(requestSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/solicitudes/desde-reserva'),
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'Idempotency-Key': 'idempotency-key-123' },
+          body: expect.objectContaining({
+            reserva_id: validPayload.reserva_id,
+            cliente_id: validPayload.cliente_id,
+            origen_latitud: validPayload.origen.latitud,
+            origen_longitud: validPayload.origen.longitud,
+            destino_latitud: validPayload.destino.latitud,
+            destino_longitud: validPayload.destino.longitud,
+            tipo_vehiculo: 'AUTO',
+            tarifa_estimada: { moneda: 'ARS', total_estimado: 4500 }
+          })
+        })
+      );
     });
   });
 

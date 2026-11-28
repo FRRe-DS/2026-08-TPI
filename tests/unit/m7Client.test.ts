@@ -69,17 +69,35 @@ describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', ()
       }
     });
 
-    it('debe retornar la respuesta HTTP real cuando useExternalMocks = false y M7 responde OK', async () => {
+    it('debe retornar la tarifa desde desglose.total llamando a POST /api/v1/tarifas/estimaciones con tipo_vehiculo en minúsculas', async () => {
       config.services.useExternalMocks = false;
       const mockHttpRes = {
-        tarifa_estimada: 3500,
+        regla_id: '11111111-1111-4111-8111-111111111111',
         moneda: 'ARS',
-        condiciones: 'Condiciones de prueba'
+        desglose: {
+          tarifa_base: 1000,
+          cargo_distancia: 2000,
+          cargo_tiempo: 500,
+          multiplicador_demanda: 1,
+          total: 3500
+        }
       };
-      jest.spyOn(HttpClient, 'request').mockResolvedValue(mockHttpRes);
+      const requestSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue(mockHttpRes);
 
       const res = await M7Client.estimarTarifa(validEstimarPayload);
-      expect(res).toEqual(mockHttpRes);
+      expect(res.tarifa_estimada).toBe(3500);
+      expect(res.moneda).toBe('ARS');
+      expect(requestSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/tarifas/estimaciones'),
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.objectContaining({
+            tipo_vehiculo: 'auto',
+            distancia_km: 10,
+            duracion_estimada_min: 20
+          })
+        })
+      );
     });
   });
 
@@ -112,14 +130,28 @@ describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', ()
       expect(res.detalle).toContain('Cargo del 30% aplicado por cancelación tardía');
     });
 
-    it('debe lanzar AppError 503 al procesar cancelación cuando useExternalMocks = false y M7 falla', async () => {
+    it('debe devolver SIN_CARGO sin invocar M7 cuando cancelacion_tardia es false y useExternalMocks = false', async () => {
+      config.services.useExternalMocks = false;
+      const requestSpy = jest.spyOn(HttpClient, 'request');
+
+      const res = await M7Client.procesarCancelacion({
+        ...validCancelPayload,
+        cancelacion_tardia: false
+      });
+      expect(res.estado_financiero).toBe('SIN_CARGO');
+      expect(res.cargo_aplicado).toBe(0);
+      expect(requestSpy).not.toHaveBeenCalled();
+    });
+
+    it('debe lanzar AppError 503 al procesar cancelación tardía cuando useExternalMocks = false y M7 falla', async () => {
       config.services.useExternalMocks = false;
       jest.spyOn(HttpClient, 'request').mockRejectedValue(new Error('Timeout de conexión'));
 
-      await expect(M7Client.procesarCancelacion(validCancelPayload)).rejects.toThrow(AppError);
+      const lateCancelPayload = { ...validCancelPayload, cancelacion_tardia: true, minutos_anticipacion: 15 };
+      await expect(M7Client.procesarCancelacion(lateCancelPayload)).rejects.toThrow(AppError);
 
       try {
-        await M7Client.procesarCancelacion(validCancelPayload);
+        await M7Client.procesarCancelacion(lateCancelPayload);
       } catch (err) {
         const appErr = err as AppError;
         expect(appErr.status).toBe(503);
@@ -128,19 +160,39 @@ describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', ()
       }
     });
 
-    it('debe retornar la respuesta HTTP real de cancelación cuando M7 responde OK', async () => {
+    it('debe enviar POST /api/v1/cargos-cancelacion con Idempotency-Key cuando la cancelación es tardía', async () => {
       config.services.useExternalMocks = false;
       const mockCancelHttpRes = {
+        id: 'pago-uuid-9999',
         reserva_id: 'reserva-uuid-1234',
-        cargo_aplicado: 450,
+        monto: 450,
         moneda: 'ARS',
-        estado_financiero: 'CARGO_APLICADO' as const,
-        detalle: 'Cargo externo aplicado por M7'
+        estado: 'pendiente'
       };
-      jest.spyOn(HttpClient, 'request').mockResolvedValue(mockCancelHttpRes);
+      const requestSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue(mockCancelHttpRes);
 
-      const res = await M7Client.procesarCancelacion(validCancelPayload);
-      expect(res).toEqual(mockCancelHttpRes);
+      const res = await M7Client.procesarCancelacion({
+        ...validCancelPayload,
+        cancelacion_tardia: true,
+        minutos_anticipacion: 10,
+        tipo_vehiculo: 'MOTO',
+        motivo: 'Imprevisto de último momento'
+      });
+      expect(res.cargo_aplicado).toBe(450);
+      expect(res.estado_financiero).toBe('CARGO_APLICADO');
+      expect(requestSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/cargos-cancelacion'),
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'Idempotency-Key': 'cancelacion-reserva-uuid-1234' },
+          body: expect.objectContaining({
+            reserva_id: 'reserva-uuid-1234',
+            cliente_id: 'cliente-01',
+            tipo_vehiculo: 'moto',
+            metodo: 'tarjeta'
+          })
+        })
+      );
     });
   });
 });

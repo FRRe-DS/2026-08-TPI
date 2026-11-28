@@ -643,7 +643,9 @@ export class ReservationService {
           cliente_id: reserva.clienteId,
           tarifa_estimada: reserva.tarifaEstimada || 0,
           cancelacion_tardia: esCancelacionTardia,
-          minutos_anticipacion: minutosRestantes
+          minutos_anticipacion: minutosRestantes,
+          tipo_vehiculo: reserva.tipoVehiculo,
+          motivo: motivo.trim()
         },
         requestId
       );
