@@ -170,3 +170,31 @@
 - **Siguiente acción:**
   1. Utilizar `docker-compose.integrado.yml` como base para el despliegue en cloud y la demostración del lunes 30/11.
 
+---
+
+### Entrada 7 — 29/11/2026 (Hito 3: Despliegue en Azure, Grafana Cloud y pruebas finales de k6 hasta 1.000 VUs)
+
+- **Fecha:** 29/11/2026
+- **Responsable/s:** Equipo DevOps (Grupo 03)
+- **Módulo:** M9 — Reservas de Viajes (integrado en Azure)
+- **Objetivo:** Desplegar el stack integrado en entorno cloud real (Azure), conectarlo por OTLP a Grafana Cloud (métricas, trazas y logs) y ejecutar la batería final de pruebas de carga con k6 (50, 100, 500 y 1.000 VUs).
+- **Tarea ejecutada:**
+  1. **Despliegue en Azure (Chile Central):** Se levantó la VM (`vm-m9-demo`) publicando la API integrada bajo HTTPS en `https://m9-demo-g8.chilecentral.cloudapp.azure.com/integracion/` (conectada a M2 y M7 reales en GHCR, más mocks externos OpenAPI para M4, M5 y M8). Se verificó `/health` en estado `UP` (`database: connected`, `redis: connected`).
+  2. **Observabilidad en Grafana Cloud:** Se conectó el servicio vía OTLP hacia Grafana Cloud (`m9-reservas-grupo-08-contratos`), validando en vivo las 3 métricas propias de M9, métricas técnicas (RPS, p95, Event Loop), trazas en **Tempo** (buscables por `http.request_id`) y logs en **Loki** (correlacionados por `requestId`).
+  3. **Batería final de Grafana k6 en Cloud (corridas de 30s):**
+     - **50 VUs (Base):** `p95` general `0,65 s` · `p95` creación `0,83 s` · `0%` errores HTTP.
+     - **100 VUs (Intermedio):** `p95` general `1,59 s` · `p95` creación `3,42 s` · `0%` errores HTTP.
+     - **500 VUs (Alto):** `p95` general `6,80 s` · `p95` creación `7,00 s` · `0%` errores HTTP.
+     - **1.000 VUs (Extremo):** `p95` general `14,73 s` · `p95` creación `21,15 s` · `0,01%` errores HTTP.
+- **Decisiones / acuerdos con Desarrollo:**
+  - Utilizar un acceso de cliente demo autenticado contra el endpoint de token para ejecutar k6 y la consola web de forma segura en la nube.
+- **Repositorio / Issue / PR:**
+  - Rama: `main`
+  - Entorno Cloud: `https://m9-demo-g8.chilecentral.cloudapp.azure.com/integracion/`
+- **Evidencia (URL, captura o reporte):**
+  - Healthcheck en vivo (`/integracion/health`), tablero de Grafana Cloud (métricas, Tempo y Loki) y reportes `resultados-k6/` de 50, 100, 500 y 1.000 VUs.
+- **Resultado:** Despliegue en nube real, observabilidad completa en Grafana Cloud y pruebas de carga hasta 1.000 VUs completadas exitosamente. A partir de 100–500 VUs se observa degradación progresiva de latencia (hipótesis principal: contención en PostgreSQL / pool de conexiones), manteniendo prácticamente 0% de errores hasta 1.000 VUs.
+- **Dificultad o bloqueo:** Ninguno; la creación superó el umbral de `p95 < 2 s` a partir de 100 VUs, quedando documentado como oportunidad de mejora (ajuste de pool de conexiones, índices y escalado de recursos).
+- **Siguiente acción:**
+  1. Presentación y defensa conjunta en el coloquio del lunes 30/11/2026.
+
