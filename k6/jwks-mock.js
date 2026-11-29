@@ -23,7 +23,7 @@ function base64Url(input) {
     .replace(/\//g, '_');
 }
 
-function signJwt(sub, roles) {
+function signJwt(sub, roles, scope) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: KID }));
   const payload = base64Url(
@@ -32,6 +32,7 @@ function signJwt(sub, roles) {
       aud: AUDIENCE,
       sub,
       roles,
+      ...(scope ? { scope } : {}),
       iat: now,
       exp: now + 86400,
     })
@@ -60,7 +61,11 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
-        access_token: signJwt('service-account-grupo-08', ['reservas-be', 'SERVICIO']),
+        access_token: signJwt(
+          'service-account-grupo-08',
+          ['reservas-be', 'SERVICIO'],
+          process.env.MOCK_SERVICE_TOKEN_SCOPES
+        ),
         expires_in: 3600,
         token_type: 'Bearer',
       })

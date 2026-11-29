@@ -59,16 +59,17 @@ describe('HttpClient - Circuit Breaker (opossum)', () => {
       await expect(M4Client.validarYEstimar(payloadM4)).rejects.toThrow(AppError);
     }
 
-    const breakerM4 = HttpClient.getOrCreateBreaker(`${config.services.m4UbicacionUrl}/api/v1/ubicaciones/validar-estimar`);
+    const breakerM4 = HttpClient.getOrCreateBreaker(`${config.services.m4UbicacionUrl}/api/v1/rutas/estimacion`);
     expect(breakerM4.opened).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // GET aplica 1 reintento automático (2 fetch por cada una de las 3 invocaciones = 6)
+    expect(fetchMock).toHaveBeenCalledTimes(6);
 
     // 4ta llamada: el circuito está ABIERTO -> falla rápido con 503 sin invocar fetch nuevamente
     await expect(M4Client.validarYEstimar(payloadM4)).rejects.toMatchObject({
       status: 503,
       title: 'Dependencia no disponible'
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it('no debe afectar a otros módulos cuando el circuito de un módulo está abierto', async () => {

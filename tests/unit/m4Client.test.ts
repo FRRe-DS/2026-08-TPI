@@ -43,20 +43,29 @@ describe('M4Client - Pruebas de Fallback y Manejo de Errores', () => {
       }
     });
 
-    it('debe retornar la respuesta exitosa de M4 cuando el servicio responde correctamente', async () => {
-      const mockM4Response = {
+    it('debe retornar la respuesta exitosa de M4 mapeando distancia_estimada_km y eta_minutos desde GET /api/v1/rutas/estimacion', async () => {
+      const mockM4RealResponse = {
+        distancia_estimada_km: 12.5,
+        eta_minutos: 20,
+        calculado_en: '2026-11-28T03:00:00Z',
+        fuente: 'estimacion_local'
+      };
+
+      const requestSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue(mockM4RealResponse);
+
+      const response = await M4Client.validarYEstimar(validPayload);
+      expect(response).toEqual({
         origen_valido: true,
         destino_valido: true,
         motivo: null,
         distancia_km: 12.5,
         tiempo_estimado_min: 20
-      };
-
-      jest.spyOn(HttpClient, 'request').mockResolvedValue(mockM4Response);
-
-      const response = await M4Client.validarYEstimar(validPayload);
-      expect(response).toEqual(mockM4Response);
-      expect(HttpClient.request).toHaveBeenCalledTimes(1);
+      });
+      expect(requestSpy).toHaveBeenCalledTimes(1);
+      expect(requestSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/rutas/estimacion?'),
+        expect.objectContaining({ method: 'GET' })
+      );
     });
   });
 

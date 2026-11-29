@@ -18,6 +18,19 @@ export interface M4ValidarEstimarResponse {
   tiempo_estimado_min: number;
 }
 
+export interface M4RutaEstimacionResponse {
+  distancia_estimada_km?: number;
+  eta_minutos?: number;
+  calculado_en?: string;
+  fuente?: string;
+  // Compatibilidad con mocks antiguos
+  origen_valido?: boolean;
+  destino_valido?: boolean;
+  motivo?: 'FUERA_DE_COBERTURA' | 'COORDENADAS_INVALIDAS' | null;
+  distancia_km?: number;
+  tiempo_estimado_min?: number;
+}
+
 export class M4Client {
   public static async validarYEstimar(
     data: M4ValidarEstimarRequest,
@@ -27,14 +40,30 @@ export class M4Client {
       return this.mockValidarYEstimar(data);
     }
 
-    const url = `${config.services.m4UbicacionUrl}/api/v1/ubicaciones/validar-estimar`;
+    const params = new URLSearchParams({
+      origen_latitud: String(data.origen.latitud),
+      origen_longitud: String(data.origen.longitud),
+      destino_latitud: String(data.destino.latitud),
+      destino_longitud: String(data.destino.longitud),
+      tipo_vehiculo: data.tipo_vehiculo
+    });
+    const url = `${config.services.m4UbicacionUrl}/api/v1/rutas/estimacion?${params.toString()}`;
     try {
-      const response = await HttpClient.request<M4ValidarEstimarResponse>(url, {
-        method: 'POST',
-        body: data,
+      const response = await HttpClient.request<M4RutaEstimacionResponse>(url, {
+        method: 'GET',
         requestId
       });
-      return response;
+
+      const distanciaKm = response.distancia_estimada_km ?? response.distancia_km;
+      const tiempoMin = response.eta_minutos ?? response.tiempo_estimado_min;
+
+      return {
+        origen_valido: response.origen_valido ?? true,
+        destino_valido: response.destino_valido ?? true,
+        motivo: response.motivo ?? null,
+        distancia_km: typeof distanciaKm === 'number' ? distanciaKm : 0,
+        tiempo_estimado_min: typeof tiempoMin === 'number' ? tiempoMin : 0
+      };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
       if (status && status >= 400 && status < 500) {

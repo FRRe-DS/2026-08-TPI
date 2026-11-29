@@ -1,0 +1,96 @@
+# Usar sobre docker-compose.integrado.yml con un proyecto Compose independiente.
+services:
+  otel-lgtm:
+    ports: !override
+      - "127.0.0.1:13005:3000"
+
+  rabbitmq:
+    healthcheck:
+      start_period: 90s
+
+  jwks-mock:
+    environment:
+      MOCK_SERVICE_TOKEN_SCOPES: "tarifas:read tarifas:write pagos:write"
+    ports: !override
+      - "127.0.0.1:18080:8080"
+
+  m2-clientes:
+    ports: !override
+      - "127.0.0.1:18082:8000"
+
+  m7-mysql:
+    profiles: [legacy]
+
+  m7-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: m7
+      POSTGRES_USER: m7
+      POSTGRES_PASSWORD: demo-m7
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U m7 -d m7"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  m7-tarifas:
+    image: ghcr.io/frre-ds/m7-tarifas:sha-b317054
+    environment: !override
+      DATABASE_URL: postgresql+psycopg://m7:demo-m7@m7-db:5432/m7
+      KEYCLOAK_ISSUER_URI: http://localhost:8080/realms/ds-2026-realm
+      KEYCLOAK_JWKS_URI: http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+    ports: !override
+      - "127.0.0.1:18087:8000"
+    depends_on: !override
+      m7-db:
+        condition: service_healthy
+      jwks-mock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  m7-seed:
+    image: node:24-alpine
+    volumes:
+      - ./k6/m7-seed.js:/app/m7-seed.js:ro
+    command: ["node", "/app/m7-seed.js"]
+    depends_on:
+      m7-tarifas:
+        condition: service_healthy
+
+  openapi-mocks:
+    environment: !override
+      PORT: 8090
+      JWKS_URL: http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+      JWT_ISSUER: http://localhost:8080/realms/ds-2026-realm
+    volumes:
+      - ./k6/contract-mocks.js:/app/openapi-mocks.js:ro
+    ports:
+      - "127.0.0.1:18090:8090"
+    depends_on: !override
+      jwks-mock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  m9-reservas:
+    image: m9-g8:contratos-openapi
+    build: .
+    environment:
+      M7_TARIFAS_URL: http://m7-tarifas:8000
+      OTEL_SERVICE_NAME: m9-reservas-grupo-08-contratos
+    ports: !override
+      - "127.0.0.1:18089:8089"
+    depends_on:
+      m7-tarifas:
+        condition: service_healthy
+      m7-seed:
+        condition: service_completed_successfully
+      openapi-mocks:
+        condition: service_healthy

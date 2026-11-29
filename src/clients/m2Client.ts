@@ -3,8 +3,10 @@ import { HttpClient } from './httpClient';
 import { AppError } from '../types/problem';
 
 export interface M2EstadoCuentaResponse {
-  cliente_id: string;
+  clienteId?: string;
+  cliente_id?: string;
   estado: 'ACTIVO' | 'BLOQUEADO';
+  bloqueosVigentes?: unknown[];
 }
 
 export class M2Client {
