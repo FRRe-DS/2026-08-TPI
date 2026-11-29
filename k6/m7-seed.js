@@ -2,6 +2,8 @@ const M7 = 'http://m7-tarifas:8000';
 const TOKEN = 'http://jwks-mock:8080/realms/ds-2026-realm/protocol/openid-connect/token';
 
 async function main() {
+  // Seed de demo: el emisor mock entrega un JWT de prueba dentro del proyecto Compose.
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
   const tokenResponse = await fetch(TOKEN, { method: 'POST' });
   if (!tokenResponse.ok) throw new Error(`JWKS respondió ${tokenResponse.status}`);
   const { access_token: token } = await tokenResponse.json();
@@ -11,6 +13,8 @@ async function main() {
   ];
 
   for (const regla of reglas) {
+    // El JWT de prueba y las reglas sintéticas se envían al contenedor M7 del mismo proyecto.
+    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
     const response = await fetch(`${M7}/api/v1/tarifas/reglas`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
