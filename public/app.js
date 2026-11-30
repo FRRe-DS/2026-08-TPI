@@ -4,11 +4,21 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
+    mode: 'client', // 'client' | 'tech'
     selectedReservation: null,
+    clientReservations: [],
+    clientPage: 1,
+    clientTotalPages: 1,
+    clientTotalCount: 0,
+    techTotalPages: 1,
     lastIdempKey: null,
     lastAction: null,
-    totalPages: 1
+    decodedJwt: null,
+    userRoles: [],
+    logNewestBottom: true // Terminal natural: nuevos abajo con auto-scroll
   };
+
+  // ==================== HELPERS ====================
 
   function generateUuid() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -22,15 +32,58 @@
   }
 
   function getApiBase() {
-    const raw = $('apiBaseUrl').value.trim();
+    const raw = $('apiBaseUrl') ? $('apiBaseUrl').value.trim() : '';
     return (raw || window.location.origin).replace(/\/+$/, '');
   }
 
-  function setStatus(kind, badgeText, message, allowRetry) {
+  function formatMoney(amount, currency) {
+    if (amount === null || amount === undefined || isNaN(Number(amount))) return '-';
+    const formatted = Number(amount).toLocaleString('es-AR', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2
+    });
+    return `$ ${formatted} ${currency || 'ARS'}`;
+  }
+
+  function formatHumanDate(iso) {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString('es-AR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  function toDatetimeLocalValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function datetimeLocalToIso(val) {
+    if (!val) return '';
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? val : d.toISOString();
+  }
+
+  function setStatus(kind, badgeText, message, allowRetry, metaText) {
     const banner = $('statusBanner');
-    banner.className = 'status-banner status-' + kind;
+    banner.className = 'banner banner-' + kind;
+    const icons = {
+      idle: '👋',
+      loading: '⏳',
+      ok: '✅',
+      warn: '⚠️',
+      error: '❌'
+    };
+    $('statusIcon').textContent = icons[kind] || 'ℹ️';
     $('statusBadge').textContent = badgeText;
     $('statusMessage').textContent = message;
+    $('statusMeta').textContent = metaText || '';
+
     const btnRetry = $('btnRetryLast');
     if (allowRetry && typeof state.lastAction === 'function') {
       btnRetry.classList.remove('hidden');
@@ -40,9 +93,53 @@
   }
 
   function setPill(el, text, kind) {
+    if (!el) return;
     el.textContent = text;
     el.className = 'pill pill-' + kind;
   }
+
+  function friendlyErrorMessage(res, fallback) {
+    if (!res || res.status === 0) {
+      return 'No pudimos comunicarnos con el servidor. Verificá que el backend esté encendido.';
+    }
+    const b = res.body || {};
+    if (res.status === 401) {
+      return 'Tu sesión no está activa o el token venció. Tocá "Conectar sesión" arriba a la derecha.';
+    }
+    if (res.status === 403) {
+      return b.detalle || b.detail || b.mensaje || 'No tenés permisos para realizar esta acción con tu rol actual.';
+    }
+    const detail = b.detalle || b.detail || b.mensaje || b.title;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) return detail.map((d) => d.message || JSON.stringify(d)).join(' · ');
+    return fallback || `Error HTTP ${res.status}`;
+  }
+
+  // ==================== MODALS & MODE SWITCH ====================
+
+  function openModal(id) {
+    const el = $(id);
+    if (el) el.classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+  }
+
+  function switchMode(mode) {
+    state.mode = mode;
+    const isClient = mode === 'client';
+    $('viewClient').classList.toggle('hidden', !isClient);
+    $('viewTech').classList.toggle('hidden', isClient);
+    $('btnModeClient').classList.toggle('active', isClient);
+    $('btnModeClient').setAttribute('aria-selected', String(isClient));
+    $('btnModeTech').classList.toggle('active', !isClient);
+    $('btnModeTech').setAttribute('aria-selected', String(!isClient));
+    localStorage.setItem('m9_ui_mode', mode);
+  }
+
+  // ==================== JWT / SESSION ====================
 
   function decodeJwtPayload(token) {
     try {
@@ -61,56 +158,95 @@
     }
   }
 
+  function isPrivilegedRole(roles) {
+    return roles.some((r) =>
+      ['OPERADOR', 'SERVICIO', 'RESERVAS-BE', 'CLIENTES-BE', 'SOLICITUD-BE'].includes(String(r).toUpperCase())
+    );
+  }
+
   function updateJwtPreview() {
     const token = $('jwtToken').value.trim();
     localStorage.setItem('m9_ui_token', token);
+    const chip = $('btnOpenSession');
+
     if (!token) {
-      setPill($('jwtState'), 'Sin token', 'muted');
+      state.decodedJwt = null;
+      state.userRoles = [];
+      $('jwtState').textContent = 'Sin token';
       $('jwtSub').textContent = '-';
       $('jwtRoles').textContent = '-';
-      $('jwtIss').textContent = '-';
       $('jwtExp').textContent = '-';
+      $('sessionIcon').textContent = '🔒';
+      $('sessionLabel').textContent = 'Conectar sesión';
+      chip.classList.remove('signed-in');
+      $('clientRoleFilterBar').classList.add('hidden');
       return;
     }
 
     const decoded = decodeJwtPayload(token);
     if (!decoded) {
-      setPill($('jwtState'), 'Formato inválido', 'err');
+      state.decodedJwt = null;
+      state.userRoles = [];
+      $('jwtState').textContent = 'Token inválido';
       $('jwtSub').textContent = '(no decodificable)';
       $('jwtRoles').textContent = '-';
-      $('jwtIss').textContent = '-';
       $('jwtExp').textContent = '-';
+      $('sessionIcon').textContent = '⚠️';
+      $('sessionLabel').textContent = 'Token inválido';
+      chip.classList.remove('signed-in');
       return;
     }
 
     const expDate = decoded.exp ? new Date(decoded.exp * 1000) : null;
     const expired = expDate ? expDate.getTime() < Date.now() : false;
-    setPill($('jwtState'), expired ? 'Token EXPIRADO' : 'JWT cargado', expired ? 'err' : 'ok');
+    const rolesList = Array.from(
+      new Set(
+        []
+          .concat(Array.isArray(decoded.roles) ? decoded.roles : decoded.roles ? [decoded.roles] : [])
+          .concat(decoded.realm_access && Array.isArray(decoded.realm_access.roles) ? decoded.realm_access.roles : [])
+      )
+    );
 
+    state.decodedJwt = decoded;
+    state.userRoles = rolesList;
+
+    $('jwtState').textContent = expired ? 'Expirado' : 'Activo';
     $('jwtSub').textContent = decoded.sub || '-';
-    const rolesList = []
-      .concat(Array.isArray(decoded.roles) ? decoded.roles : decoded.roles ? [decoded.roles] : [])
-      .concat(decoded.realm_access && Array.isArray(decoded.realm_access.roles) ? decoded.realm_access.roles : []);
-    $('jwtRoles').textContent = rolesList.length ? Array.from(new Set(rolesList)).join(', ') : '(sin roles)';
-    $('jwtIss').textContent = decoded.iss || '-';
-    $('jwtExp').textContent = expDate ? expDate.toISOString() : '-';
+    $('jwtRoles').textContent = rolesList.length ? rolesList.join(', ') : '(sin roles)';
+    $('jwtExp').textContent = expDate ? formatHumanDate(expDate.toISOString()) : '-';
 
-    if (decoded.sub && rolesList.some((r) => String(r).toUpperCase() === 'CLIENTE')) {
+    const mainRole = rolesList[0] || 'USUARIO';
+    const shortSub = decoded.sub ? (decoded.sub.length > 12 ? decoded.sub.slice(0, 8) + '…' : decoded.sub) : '';
+    $('sessionIcon').textContent = expired ? '⌛' : isPrivilegedRole(rolesList) ? '🛡️' : '👤';
+    $('sessionLabel').textContent = expired ? 'Sesión vencida' : `${mainRole} · ${shortSub}`;
+    chip.classList.toggle('signed-in', !expired);
+
+    const isPriv = isPrivilegedRole(rolesList);
+    $('clientRoleFilterBar').classList.toggle('hidden', !isPriv);
+
+    if (decoded.sub && !isPriv) {
       $('createClienteId').value = decoded.sub;
       $('listClienteId').value = decoded.sub;
+      $('cFilterClienteId').value = decoded.sub;
+    } else if (!$('cFilterClienteId').value) {
+      $('cFilterClienteId').value = '11111111-1111-4111-8111-111111111111';
     }
   }
 
   function updateCurlPreview() {
     const base = $('jwksMockUrl').value.trim().replace(/\/+$/, '') || 'http://localhost:8080';
-    const sub = encodeURIComponent($('mockSub').value.trim() || 'cliente-prueba-01');
+    const sub = encodeURIComponent($('mockSub').value.trim() || '11111111-1111-4111-8111-111111111111');
     const roles = encodeURIComponent($('mockRolePreset').value);
     $('curlTokenPreview').textContent =
-      `curl -s "${base}/token?sub=${sub}&roles=${roles}" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.token)"`;
+      `curl -s "${base}/token?sub=${sub}&roles=${roles}" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).token)"`;
   }
+
+  // ==================== HTTP CLIENT & CONSOLE ====================
 
   function appendConsoleLog(entry) {
     const container = $('httpConsole');
+    if (!container) return;
+
     const wrap = document.createElement('div');
     const kind = entry.status >= 200 && entry.status < 300 ? 'ok' : entry.status >= 400 && entry.status < 500 ? 'warn' : 'err';
     wrap.className = 'log-entry ' + kind;
@@ -132,24 +268,26 @@
     pre.textContent = typeof entry.body === 'string' ? entry.body : JSON.stringify(entry.body, null, 2);
     wrap.appendChild(pre);
 
-    container.prepend(wrap);
+    if (state.logNewestBottom) {
+      container.appendChild(wrap);
+      container.scrollTop = container.scrollHeight;
+    } else {
+      container.prepend(wrap);
+      container.scrollTop = 0;
+    }
   }
 
   async function apiRequest(method, path, body, options) {
     const opts = options || {};
     const url = getApiBase() + path;
     const headers = { Accept: 'application/json' };
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-    }
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+
     const token = $('jwtToken').value.trim();
-    if (token && !opts.skipAuth) {
-      headers['Authorization'] = 'Bearer ' + token;
-    }
-    const customReqId = $('customRequestId').value.trim();
-    if (customReqId) {
-      headers['X-Request-Id'] = customReqId;
-    }
+    if (token && !opts.skipAuth) headers['Authorization'] = 'Bearer ' + token;
+
+    const customReqId = $('customRequestId') ? $('customRequestId').value.trim() : '';
+    if (customReqId) headers['X-Request-Id'] = customReqId;
 
     const start = performance.now();
     try {
@@ -159,17 +297,11 @@
         body: body !== undefined ? JSON.stringify(body) : undefined
       });
       const durationMs = Math.round(performance.now() - start);
-
       const contentType = res.headers.get('content-type') || '';
-      let parsedBody;
-      if (contentType.includes('json')) {
-        parsedBody = await res.json();
-      } else {
-        parsedBody = await res.text();
-      }
+      const parsedBody = contentType.includes('json') ? await res.json() : await res.text();
 
       const reqId = res.headers.get('x-request-id');
-      if (reqId) $('lastRequestId').textContent = reqId;
+      if (reqId && $('lastRequestId')) $('lastRequestId').textContent = reqId;
 
       const interestingHeaders = ['x-request-id', 'location', 'x-total-count', 'x-page', 'x-page-size', 'x-total-pages']
         .map((h) => {
@@ -196,160 +328,472 @@
         path,
         status: 0,
         durationMs,
-        headersSummary: 'Error de red / CORS / servidor apagado',
+        headersSummary: 'Error de red / servidor apagado',
         body: String(err.message || err)
       });
       return { ok: false, status: 0, headers: new Headers(), body: { mensaje: String(err.message || err) }, durationMs };
     }
   }
 
+  // ==================== HEALTH ====================
+
+  async function checkHealth(silentBanner) {
+    state.lastAction = () => checkHealth(false);
+    const chip = $('btnHealthPill');
+    $('healthChipText').textContent = 'Verificando...';
+
+    const res = await apiRequest('GET', '/health', undefined, { skipAuth: true });
+    if (res.status === 0) {
+      chip.className = 'health-chip chip-err';
+      $('healthChipText').textContent = 'Sin conexión';
+      setPill($('healthHttp'), 'RED ERROR', 'err');
+      if (!silentBanner) {
+        setStatus('error', 'SIN CONEXIÓN', 'No se pudo conectar al servidor de reservas.', true);
+      }
+      return;
+    }
+
+    const d = res.body || {};
+    const dbOk = d.database === 'connected';
+    const redisOk = d.redis === 'connected';
+    const rabbitOk = d.rabbitmq === 'connected';
+
+    setPill($('healthHttp'), `HTTP ${res.status}`, res.ok ? 'ok' : 'err');
+    setPill($('healthDb'), d.database || '-', dbOk ? 'ok' : 'err');
+    setPill($('healthRedis'), d.redis || '-', redisOk ? 'ok' : 'warn');
+    setPill($('healthRabbit'), d.rabbitmq || '-', rabbitOk ? 'ok' : 'warn');
+
+    if (res.ok && dbOk && redisOk && rabbitOk) {
+      chip.className = 'health-chip chip-ok';
+      $('healthChipText').textContent = 'Sistema operativo';
+    } else if (res.ok) {
+      chip.className = 'health-chip chip-warn';
+      $('healthChipText').textContent = 'Operativo (parcial)';
+    } else {
+      chip.className = 'health-chip chip-err';
+      $('healthChipText').textContent = 'Degradado';
+    }
+
+    if (!silentBanner) {
+      setStatus(
+        res.ok ? 'ok' : 'error',
+        res.ok ? 'SISTEMA OPERATIVO' : `DEGRADADO (${res.status})`,
+        `PostgreSQL: ${d.database || '-'} · Redis: ${d.redis || '-'} · RabbitMQ: ${d.rabbitmq || '-'}`,
+        !res.ok,
+        `${res.durationMs} ms`
+      );
+    }
+  }
+
+  // ==================== CLIENT VIEW LOGIC ====================
+
+  function getActiveClientId() {
+    if (state.decodedJwt && state.decodedJwt.sub && !isPrivilegedRole(state.userRoles)) {
+      return state.decodedJwt.sub;
+    }
+    return $('cFilterClienteId').value.trim() || $('listClienteId').value.trim() || '11111111-1111-4111-8111-111111111111';
+  }
+
+  function setClientDateOffset(minutes) {
+    const d = new Date(Date.now() + minutes * 60 * 1000);
+    $('cFechaLocal').value = toDatetimeLocalValue(d);
+  }
+
+  function selectVehicle(v) {
+    $('cTipoVehiculo').value = v;
+    $('vehAuto').classList.toggle('active', v === 'AUTO');
+    $('vehMoto').classList.toggle('active', v === 'MOTO');
+  }
+
+  async function handleClientCreate(e) {
+    if (e) e.preventDefault();
+    state.lastAction = () => handleClientCreate();
+
+    if (!$('jwtToken').value.trim()) {
+      setStatus('warn', 'INICIÁ SESIÓN', 'Necesitás cargar tu token JWT antes de confirmar una reserva.', false);
+      openModal('modalSession');
+      return;
+    }
+
+    const clienteId = getActiveClientId();
+    const fechaIso = datetimeLocalToIso($('cFechaLocal').value);
+    const origenDir = $('cOrigenDir').value.trim();
+    const destinoDir = $('cDestinoDir').value.trim();
+
+    const payload = {
+      claveIdempotencia: generateUuid(),
+      clienteId,
+      origen: {
+        direccion: origenDir,
+        latitud: Number($('cOrigenLat').value),
+        longitud: Number($('cOrigenLng').value),
+        alias: $('cOrigenDir').dataset.alias || null
+      },
+      destino: {
+        direccion: destinoDir,
+        latitud: Number($('cDestinoLat').value),
+        longitud: Number($('cDestinoLng').value),
+        alias: $('cDestinoDir').dataset.alias || null
+      },
+      tipoVehiculo: $('cTipoVehiculo').value,
+      fechaHora: fechaIso,
+      zonaHoraria: $('cZonaHoraria').value
+    };
+
+    const btn = $('btnClientSubmit');
+    btn.disabled = true;
+    btn.textContent = 'Confirmando viaje...';
+    setStatus('loading', 'PROCESANDO RESERVA', 'Validando tu cuenta, calculando recorrido y tarifa estimada...', false);
+
+    const res = await apiRequest('POST', '/reservas', payload);
+    btn.disabled = false;
+    btn.textContent = 'Confirmar reserva';
+
+    if (res.status === 201 || res.status === 200) {
+      const r = res.body.reserva || res.body;
+      renderSelectedReservation(r);
+      setStatus(
+        'ok',
+        '¡RESERVA CONFIRMADA!',
+        `Viaje en ${r.tipoVehiculo === 'MOTO' ? 'Moto' : 'Auto'} para el ${formatHumanDate(r.fechaHora)} · Tarifa estimada: ${formatMoney(r.tarifaEstimada, r.moneda)}.`,
+        false,
+        `${res.durationMs} ms`
+      );
+      await loadClientReservations(1, true);
+    } else {
+      setStatus('error', 'NO SE PUDO RESERVAR', friendlyErrorMessage(res, 'No pudimos confirmar tu viaje.'), true, `HTTP ${res.status}`);
+    }
+  }
+
+  async function loadClientReservations(page, silentBanner) {
+    const targetPage = page || state.clientPage || 1;
+    state.clientPage = targetPage;
+    state.lastAction = () => loadClientReservations(targetPage, false);
+
+    if (!$('jwtToken').value.trim()) {
+      $('clientTripsList').textContent = '';
+      $('clientEmptyState').classList.remove('hidden');
+      $('clientPager').classList.add('hidden');
+      return;
+    }
+
+    const clienteId = getActiveClientId();
+    if (!silentBanner) {
+      setStatus('loading', 'CARGANDO VIAJES', 'Consultando tus reservas...', false);
+    }
+
+    const res = await apiRequest('GET', `/reservas?clienteId=${encodeURIComponent(clienteId)}&page=${targetPage}&size=5`);
+    if (res.ok && Array.isArray(res.body)) {
+      state.clientReservations = res.body;
+      state.clientTotalCount = Number(res.headers.get('x-total-count') || res.body.length);
+      state.clientTotalPages = Math.max(1, Number(res.headers.get('x-total-pages') || 1));
+      renderClientTrips(res.body);
+      renderReservationsList(res.body);
+      if (!silentBanner) {
+        setStatus('ok', 'RESERVAS ACTUALIZADAS', `Mostrando ${res.body.length} de ${state.clientTotalCount} reserva(s).`, false, `${res.durationMs} ms`);
+      }
+    } else if (!silentBanner) {
+      setStatus('error', 'ERROR AL CONSULTAR', friendlyErrorMessage(res, 'No pudimos cargar tus reservas.'), true, `HTTP ${res.status}`);
+    }
+  }
+
+  function renderClientTrips(list) {
+    const container = $('clientTripsList');
+    container.textContent = '';
+
+    if (!list || list.length === 0) {
+      $('clientEmptyState').classList.remove('hidden');
+      $('clientPager').classList.add('hidden');
+      return;
+    }
+
+    $('clientEmptyState').classList.add('hidden');
+    $('clientPager').classList.remove('hidden');
+    $('clientPagerInfo').textContent = `Página ${state.clientPage} de ${state.clientTotalPages} · ${state.clientTotalCount} viaje(s)`;
+    $('btnClientPrev').disabled = state.clientPage <= 1;
+    $('btnClientNext').disabled = state.clientPage >= state.clientTotalPages;
+
+    const isOp = isPrivilegedRole(state.userRoles);
+
+    list.forEach((r) => {
+      const card = document.createElement('article');
+      card.className = 'trip-card';
+
+      const statusLabels = {
+        CONFIRMADA: '✓ Confirmada',
+        ACTIVADA: '🚗 En despacho',
+        PENDIENTE: '⏳ Pendiente',
+        CANCELADA: '✕ Cancelada',
+        VENCIDA: '⌛ Vencida'
+      };
+
+      const canModify = (r.estado === 'CONFIRMADA' || r.estado === 'PENDIENTE') && !r.solicitudDespachoId;
+      const canActivate = isOp && r.estado === 'CONFIRMADA';
+
+      card.innerHTML = `
+        <div class="trip-top">
+          <div class="trip-badges">
+            <span class="status-pill st-${r.estado}">${statusLabels[r.estado] || r.estado}</span>
+            <span class="pill pill-muted">${r.tipoVehiculo === 'MOTO' ? '🏍️ Moto' : '🚗 Auto'}</span>
+            ${r.solicitudDespachoId ? '<span class="pill pill-ok">Despacho enviado</span>' : ''}
+          </div>
+          <div class="trip-price">${formatMoney(r.tarifaEstimada, r.moneda)}</div>
+        </div>
+
+        <div class="trip-route">
+          <div class="trip-stop"><span class="mini-dot orig"></span><span>${escapeHtml(r.origen && r.origen.direccion)}</span></div>
+          <div class="trip-stop"><span class="mini-dot dest"></span><span>${escapeHtml(r.destino && r.destino.direccion)}</span></div>
+        </div>
+
+        <div class="trip-meta">
+          <span>🗓️ ${escapeHtml(formatHumanDate(r.fechaHora))}</span>
+          <span>🌐 ${escapeHtml(r.zonaHoraria || '')}</span>
+          <span>ID: <code>${escapeHtml((r.id || '').slice(0, 8))}</code></span>
+          ${r.motivoCancelacion ? `<span>📝 Motivo: ${escapeHtml(r.motivoCancelacion)}</span>` : ''}
+        </div>
+
+        <div class="trip-actions"></div>
+      `;
+
+      const actions = card.querySelector('.trip-actions');
+
+      if (canModify) {
+        const btnEdit = document.createElement('button');
+        btnEdit.type = 'button';
+        btnEdit.className = 'btn btn-ghost btn-xs';
+        btnEdit.textContent = '✏️ Reprogramar';
+        btnEdit.addEventListener('click', () => openRescheduleModal(r));
+        actions.appendChild(btnEdit);
+
+        const btnCancel = document.createElement('button');
+        btnCancel.type = 'button';
+        btnCancel.className = 'btn btn-danger-outline btn-xs';
+        btnCancel.textContent = '✕ Cancelar';
+        btnCancel.addEventListener('click', () => openCancelModal(r));
+        actions.appendChild(btnCancel);
+      }
+
+      if (canActivate) {
+        const btnAct = document.createElement('button');
+        btnAct.type = 'button';
+        btnAct.className = 'btn btn-primary btn-xs';
+        btnAct.textContent = r.solicitudDespachoId ? '🚀 Re-verificar despacho M5' : '🚀 Activar en M5';
+        btnAct.addEventListener('click', () => activateFromClientCard(r));
+        actions.appendChild(btnAct);
+      }
+
+      const btnHist = document.createElement('button');
+      btnHist.type = 'button';
+      btnHist.className = 'btn btn-ghost btn-xs';
+      btnHist.textContent = '📋 Historial';
+      btnHist.addEventListener('click', () => openHistoryModal(r));
+      actions.appendChild(btnHist);
+
+      container.appendChild(card);
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function openRescheduleModal(r) {
+    $('mPatchId').value = r.id;
+    const d = new Date(r.fechaHora);
+    $('mPatchFechaLocal').value = isNaN(d.getTime()) ? '' : toDatetimeLocalValue(d);
+    $('mPatchVehiculo').value = '';
+    $('mPatchZona').value = '';
+    openModal('modalReschedule');
+  }
+
+  async function handleClientPatch(e) {
+    e.preventDefault();
+    const id = $('mPatchId').value;
+    const payload = {};
+    if ($('mPatchFechaLocal').value) payload.fechaHora = datetimeLocalToIso($('mPatchFechaLocal').value);
+    if ($('mPatchVehiculo').value) payload.tipoVehiculo = $('mPatchVehiculo').value;
+    if ($('mPatchZona').value) payload.zonaHoraria = $('mPatchZona').value;
+
+    closeModal('modalReschedule');
+    setStatus('loading', 'REPROGRAMANDO', 'Actualizando tu reserva y recalculando tarifa...', false);
+
+    const res = await apiRequest('PATCH', `/reservas/${encodeURIComponent(id)}`, payload);
+    if (res.ok) {
+      renderSelectedReservation(res.body);
+      setStatus(
+        'ok',
+        'RESERVA ACTUALIZADA',
+        `Cambios guardados. Nueva tarifa estimada: ${formatMoney(res.body.tarifaEstimada, res.body.moneda)}.`,
+        false,
+        `${res.durationMs} ms`
+      );
+      await loadClientReservations(state.clientPage, true);
+    } else {
+      setStatus('error', 'NO SE PUDO MODIFICAR', friendlyErrorMessage(res, 'Error al reprogramar la reserva.'), true, `HTTP ${res.status}`);
+    }
+  }
+
+  function openCancelModal(r) {
+    $('mCancelId').value = r.id;
+    $('mCancelMotivo').value = '';
+    const diffMin = (new Date(r.fechaHora).getTime() - Date.now()) / 60000;
+    $('mCancelWarning').classList.toggle('hidden', diffMin >= 60);
+    openModal('modalCancel');
+  }
+
+  async function handleClientCancel(e) {
+    e.preventDefault();
+    const id = $('mCancelId').value;
+    const motivo = $('mCancelMotivo').value.trim();
+    closeModal('modalCancel');
+
+    setStatus('loading', 'CANCELANDO', 'Procesando la cancelación de tu reserva...', false);
+    const res = await apiRequest('POST', `/reservas/${encodeURIComponent(id)}/cancelar`, { motivo });
+    if (res.ok) {
+      renderSelectedReservation(res.body);
+      setStatus('warn', 'RESERVA CANCELADA', 'Tu reserva fue cancelada correctamente.', false, `${res.durationMs} ms`);
+      await loadClientReservations(state.clientPage, true);
+    } else {
+      setStatus('error', 'NO SE PUDO CANCELAR', friendlyErrorMessage(res, 'Error al cancelar.'), true, `HTTP ${res.status}`);
+    }
+  }
+
+  async function activateFromClientCard(r) {
+    setStatus('loading', 'ACTIVANDO EN DESPACHO', 'Enviando solicitud al Módulo 5 (Despacho)...', false);
+    const res = await apiRequest('POST', `/reservas/${encodeURIComponent(r.id)}/activar`);
+    if (res.ok) {
+      renderSelectedReservation(res.body);
+      setStatus(
+        'ok',
+        'DESPACHO INICIADO',
+        `Solicitud M5 asignada: ${res.body.solicitudDespachoId || '-'}.`,
+        false,
+        `${res.durationMs} ms`
+      );
+      await loadClientReservations(state.clientPage, true);
+    } else {
+      setStatus('error', 'ERROR AL ACTIVAR', friendlyErrorMessage(res, 'No se pudo activar en M5.'), true, `HTTP ${res.status}`);
+    }
+  }
+
+  async function openHistoryModal(r) {
+    $('mHistoryTimeline').innerHTML = '<p class="subtitle">Cargando historial...</p>';
+    openModal('modalHistory');
+    const res = await apiRequest('GET', `/reservas/${encodeURIComponent(r.id)}/historial`);
+    if (res.ok && Array.isArray(res.body)) {
+      renderTimelineInto($('mHistoryTimeline'), res.body);
+    } else {
+      $('mHistoryTimeline').innerHTML = `<p class="subtitle">${escapeHtml(friendlyErrorMessage(res, 'No se pudo cargar el historial.'))}</p>`;
+    }
+  }
+
+  function renderTimelineInto(container, events) {
+    container.textContent = '';
+    if (!events || events.length === 0) {
+      container.innerHTML = '<p class="subtitle">No hay eventos registrados todavía.</p>';
+      return;
+    }
+
+    const labels = {
+      RESERVA_CREADA: '🆕 Reserva creada',
+      RESERVA_CONFIRMADA: '✅ Reserva confirmada',
+      RESERVA_MODIFICADA: '✏️ Reserva modificada',
+      RESERVA_RECORDATORIO: '🔔 Recordatorio enviado',
+      RESERVA_ACTIVADA: '🚀 Activada en despacho (M5)',
+      RESERVA_CANCELADA: '✕ Reserva cancelada',
+      RESERVA_VENCIDA: '⌛ Reserva vencida'
+    };
+
+    events.forEach((ev) => {
+      const item = document.createElement('div');
+      item.className = 'timeline-item';
+      const estado = `${ev.estadoAnterior || 'INICIO'} → ${ev.estadoNuevo || '-'}`;
+      const actor = ev.rolActor ? `${ev.rolActor}` : ev.actor || 'SISTEMA';
+      const detailObj = ev.valorNuevo || ev.detalles;
+
+      item.innerHTML = `
+        <div class="timeline-head">
+          <span>${labels[ev.tipoEvento] || escapeHtml(ev.tipoEvento)}</span>
+          <span class="timeline-time">${escapeHtml(formatHumanDate(ev.fechaHora || ev.creadoEn))}</span>
+        </div>
+        <div class="timeline-meta">Estado: <strong>${escapeHtml(estado)}</strong> · Actor: ${escapeHtml(actor)}</div>
+        ${detailObj ? `<div class="timeline-detail">${escapeHtml(JSON.stringify(detailObj, null, 2))}</div>` : ''}
+      `;
+      container.appendChild(item);
+    });
+  }
+
+  // ==================== QA / TECH VIEW LOGIC ====================
+
+  function setOffsetFecha(minutesOffset) {
+    const target = new Date(Date.now() + minutesOffset * 60 * 1000);
+    $('createFechaHora').value = target.toISOString();
+  }
+
   function renderSelectedReservation(r) {
     state.selectedReservation = r;
     const box = $('selectedSummary');
-    box.textContent = '';
+    if (!box) return;
 
     if (!r) {
       $('selectedIdBadge').textContent = 'Ninguna seleccionada';
-      box.className = 'selected-box muted';
       box.textContent = 'Seleccioná una reserva de la lista o ingresá un UUID arriba para operar.';
       return;
     }
 
     $('selectedIdBadge').textContent = r.id;
     $('lookupId').value = r.id;
-    box.className = 'selected-box';
+    if (r.solicitudDespachoId) $('webhookSolicitudId').value = r.solicitudDespachoId;
 
-    const lines = [
+    box.textContent = [
       `Estado: ${r.estado} | Vehículo: ${r.tipoVehiculo} | Tarifa: ${r.tarifaEstimada ?? '-'} ${r.moneda || 'ARS'}`,
       `Cliente: ${r.clienteId} | Fecha: ${r.fechaHora} (${r.zonaHoraria})`,
-      `Origen: ${r.origen?.direccion || '-'} -> Destino: ${r.destino?.direccion || '-'}`,
+      `Origen: ${r.origen ? r.origen.direccion : '-'} -> Destino: ${r.destino ? r.destino.direccion : '-'}`,
       `Despacho M5: ${r.solicitudDespachoId || 'sin enviar'} | Motivo cancel.: ${r.motivoCancelacion || '-'}`
-    ];
-
-    lines.forEach((line) => {
-      const div = document.createElement('div');
-      div.textContent = line;
-      box.appendChild(div);
-    });
+    ].join('\n');
   }
 
-  function renderReservationsList(items) {
+  function renderReservationsList(list) {
     const container = $('reservationsList');
+    if (!container) return;
     container.textContent = '';
 
-    if (!Array.isArray(items) || items.length === 0) {
-      const p = document.createElement('p');
-      p.className = 'muted';
-      p.textContent = 'No se encontraron reservas para este cliente / página.';
-      container.appendChild(p);
+    if (!Array.isArray(list) || list.length === 0) {
+      container.innerHTML = '<p class="subtitle">Sin reservas para mostrar.</p>';
       return;
     }
 
-    items.forEach((r) => {
-      const card = document.createElement('div');
-      card.className = 'res-item' + (state.selectedReservation && state.selectedReservation.id === r.id ? ' selected' : '');
-      card.addEventListener('click', () => {
-        renderSelectedReservation(r);
-        document.querySelectorAll('.res-item').forEach((el) => el.classList.remove('selected'));
-        card.classList.add('selected');
-      });
-
-      const top = document.createElement('div');
-      top.className = 'res-item-top';
-
-      const idEl = document.createElement('code');
-      idEl.textContent = r.id;
-      top.appendChild(idEl);
-
-      const estadoPill = document.createElement('span');
-      const pillKind =
-        r.estado === 'CONFIRMADA' || r.estado === 'ACTIVADA'
-          ? 'ok'
-          : r.estado === 'PENDIENTE'
-          ? 'warn'
-          : 'err';
-      setPill(estadoPill, r.estado, pillKind);
-      top.appendChild(estadoPill);
-
-      const meta = document.createElement('div');
-      meta.className = 'res-item-meta';
-      meta.textContent = `${r.tipoVehiculo} · ${r.fechaHora} · $${r.tarifaEstimada ?? '-'} · ${r.origen?.direccion || ''} → ${r.destino?.direccion || ''}`;
-
-      card.appendChild(top);
-      card.appendChild(meta);
-      container.appendChild(card);
-    });
-  }
-
-  function renderHistory(events) {
-    const container = $('historyList');
-    container.textContent = '';
-
-    if (!Array.isArray(events) || events.length === 0) {
-      const p = document.createElement('p');
-      p.className = 'muted';
-      p.textContent = 'Sin eventos registrados en el historial.';
-      container.appendChild(p);
-      return;
-    }
-
-    events.forEach((ev) => {
+    list.forEach((r) => {
       const item = document.createElement('div');
-      item.className = 'res-item';
-
-      const top = document.createElement('div');
-      top.className = 'res-item-top';
-      const title = document.createElement('strong');
-      title.textContent = `${ev.tipoEvento} (${ev.tipoCambio || '-'})`;
-      const role = document.createElement('span');
-      setPill(role, `${ev.rolActor || '-'} · ${ev.actor || '-'}`, 'muted');
-      top.appendChild(title);
-      top.appendChild(role);
-
-      const meta = document.createElement('div');
-      meta.className = 'res-item-meta';
-      meta.textContent = `${ev.fechaHora} | ${ev.estadoAnterior || '∅'} → ${ev.estadoNuevo} | valorAnterior: ${ev.valorAnterior || '-'} | valorNuevo: ${ev.valorNuevo || '-'}`;
-
-      item.appendChild(top);
-      item.appendChild(meta);
+      item.className = 'mini-item' + (state.selectedReservation && state.selectedReservation.id === r.id ? ' selected' : '');
+      item.innerHTML = `
+        <div><strong>${escapeHtml(r.estado)}</strong> · ${escapeHtml(r.tipoVehiculo)} · <code>${escapeHtml(r.id.slice(0, 8))}</code></div>
+        <div>${formatMoney(r.tarifaEstimada, r.moneda)}</div>
+      `;
+      item.addEventListener('click', () => {
+        renderSelectedReservation(r);
+        renderReservationsList(list);
+      });
       container.appendChild(item);
     });
   }
 
-  function setOffsetFecha(minutes) {
-    const target = new Date(Date.now() + minutes * 60 * 1000);
-    $('createFechaHora').value = target.toISOString();
+  function requireSelectedId() {
+    const id = (state.selectedReservation && state.selectedReservation.id) || $('lookupId').value.trim();
+    if (!id) {
+      setStatus('warn', 'FALTA SELECCIÓN', 'Seleccioná una reserva de la lista o pegá un UUID primero.', false);
+      return null;
+    }
+    return id;
   }
 
-  // ---------- ACCIONES ----------
-
-  async function checkHealth() {
-    state.lastAction = checkHealth;
-    setStatus('loading', 'ESPERANDO', 'Consultando GET /health (PostgreSQL, Redis y RabbitMQ)...', false);
-    const res = await apiRequest('GET', '/health', undefined, { skipAuth: true });
-
-    if (res.status === 0) {
-      setPill($('healthHttp'), 'SIN CONEXIÓN', 'err');
-      setStatus('error', 'ERROR RED', 'No se pudo conectar con la API M9. Verificá que el backend esté levantado.', true);
-      return;
-    }
-
-    const b = res.body || {};
-    setPill($('healthHttp'), `HTTP ${res.status}`, res.status === 200 ? 'ok' : 'err');
-    setPill($('healthDb'), b.database || (res.status === 200 ? 'connected' : 'disconnected'), res.status === 200 ? 'ok' : 'err');
-    setPill($('healthRedis'), b.redis || '-', b.redis === 'connected' ? 'ok' : 'warn');
-    setPill($('healthRabbit'), b.rabbitmq || '-', b.rabbitmq === 'connected' ? 'ok' : 'warn');
-
-    if (res.status === 200) {
-      setStatus('ok', 'UP', `Servicio operativo (${res.durationMs} ms). Redis: ${b.redis}, RabbitMQ: ${b.rabbitmq}.`, false);
-    } else {
-      setStatus('error', 'DEGRADADO 503', b.detail || 'PostgreSQL no disponible.', true);
-    }
-  }
-
-  async function handleCreate(e) {
+  async function handleTechCreate(e) {
     if (e) e.preventDefault();
-    state.lastAction = () => handleCreate();
+    state.lastAction = () => handleTechCreate();
     setStatus('loading', 'CREANDO...', 'Validando M2, M4, M7 y persistiendo reserva...', false);
 
     const payload = {
@@ -378,24 +822,22 @@
     if (res.status === 201) {
       const r = res.body.reserva || res.body;
       renderSelectedReservation(r);
-      setStatus('ok', 'CONFIRMADA (201)', `Reserva ${r.id} creada. Header Location: ${res.headers.get('location') || '-'}`, false);
+      setStatus('ok', 'CONFIRMADA (201)', `Reserva ${r.id} creada · Location: ${res.headers.get('location') || '-'}`, false, `${res.durationMs} ms`);
     } else if (res.status === 200) {
       const r = res.body.reserva || res.body;
       renderSelectedReservation(r);
-      setStatus('warn', 'IDEMPOTENTE (200)', `Clave repetida con mismos datos: se devolvió reserva existente ${r.id}.`, false);
+      setStatus('warn', 'IDEMPOTENTE (200)', `Clave repetida: se devolvió reserva existente ${r.id}.`, false, `${res.durationMs} ms`);
     } else {
-      const msg = (res.body && (res.body.mensaje || res.body.title)) || 'Error al crear reserva';
-      const detail = res.body && res.body.detalle ? ` (${JSON.stringify(res.body.detalle)})` : '';
-      setStatus('error', `RECHAZADA (${res.status})`, msg + detail, true);
+      setStatus('error', `RECHAZADA (${res.status})`, friendlyErrorMessage(res, 'Error al crear reserva.'), true);
     }
   }
 
-  async function handleList() {
-    state.lastAction = handleList;
+  async function handleTechList() {
+    state.lastAction = handleTechList;
     const clienteId = encodeURIComponent($('listClienteId').value.trim());
     const page = $('listPage').value;
     const size = $('listSize').value;
-    setStatus('loading', 'CONSULTANDO...', 'Listando reservas paginadas...', false);
+    setStatus('loading', 'LISTANDO...', 'Consultando reservas paginadas...', false);
 
     const res = await apiRequest('GET', `/reservas?clienteId=${clienteId}&page=${page}&size=${size}`);
     if (res.ok) {
@@ -403,12 +845,12 @@
       const total = res.headers.get('x-total-count') || String(res.body.length);
       const curPage = res.headers.get('x-page') || page;
       const totalPages = res.headers.get('x-total-pages') || '1';
-      state.totalPages = Number(totalPages) || 1;
+      state.techTotalPages = Number(totalPages) || 1;
       setPill($('paginationInfo'), `pág ${curPage}/${totalPages} · total ${total}`, 'ok');
-      setStatus('ok', 'LISTADO OK', `Mostrando ${res.body.length} de ${total} reservas (${res.durationMs} ms).`, false);
+      setStatus('ok', 'LISTADO OK', `Mostrando ${res.body.length} de ${total} reservas.`, false, `${res.durationMs} ms`);
     } else {
       setPill($('paginationInfo'), `HTTP ${res.status}`, 'err');
-      setStatus('error', `ERROR (${res.status})`, (res.body && res.body.mensaje) || 'No se pudo listar.', true);
+      setStatus('error', `ERROR (${res.status})`, friendlyErrorMessage(res, 'No se pudo listar.'), true);
     }
   }
 
@@ -416,65 +858,53 @@
     state.lastAction = handleGetById;
     const id = $('lookupId').value.trim();
     if (!id) {
-      setStatus('warn', 'FALTA ID', 'Ingresá un ID en el campo de consulta.', false);
+      setStatus('warn', 'FALTA ID', 'Ingresá un UUID en el campo de consulta.', false);
       return;
     }
-    setStatus('loading', 'BUSCANDO...', `Consultando GET /reservas/${id}...`, false);
+    setStatus('loading', 'BUSCANDO...', `GET /reservas/${id}...`, false);
     const res = await apiRequest('GET', `/reservas/${encodeURIComponent(id)}`);
     if (res.ok) {
       renderSelectedReservation(res.body);
-      setStatus('ok', 'ENCONTRADA (200)', `Reserva ${res.body.id} obtenida en ${res.durationMs} ms (repetí para notar Redis cache HIT).`, false);
+      setStatus('ok', 'ENCONTRADA (200)', `Reserva ${res.body.id} obtenida.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `ERROR (${res.status})`, (res.body && res.body.mensaje) || 'No encontrada / no autorizada.', true);
+      setStatus('error', `ERROR (${res.status})`, friendlyErrorMessage(res, 'No encontrada.'), true);
     }
   }
 
-  function requireSelectedId() {
-    const id = (state.selectedReservation && state.selectedReservation.id) || $('lookupId').value.trim();
-    if (!id) {
-      setStatus('warn', 'SIN SELECCIÓN', 'Seleccioná una reserva de la lista o pegá su UUID primero.', false);
-      return null;
-    }
-    return id;
-  }
-
-  async function handlePatch(emptyTest) {
+  async function handleTechPatch(emptyTest) {
     const id = requireSelectedId();
     if (!id) return;
-    state.lastAction = () => handlePatch(emptyTest);
+    state.lastAction = () => handleTechPatch(emptyTest);
 
     const payload = {};
     if (!emptyTest) {
-      const tv = $('patchTipoVehiculo').value;
-      const zh = $('patchZonaHoraria').value.trim();
-      const fh = $('patchFechaHora').value.trim();
-      if (tv) payload.tipoVehiculo = tv;
-      if (zh) payload.zonaHoraria = zh;
-      if (fh) payload.fechaHora = fh;
+      if ($('patchTipoVehiculo').value) payload.tipoVehiculo = $('patchTipoVehiculo').value;
+      if ($('patchZonaHoraria').value.trim()) payload.zonaHoraria = $('patchZonaHoraria').value.trim();
+      if ($('patchFechaHora').value.trim()) payload.fechaHora = $('patchFechaHora').value.trim();
     }
 
-    setStatus('loading', 'MODIFICANDO...', `Enviando PATCH /reservas/${id}...`, false);
+    setStatus('loading', 'MODIFICANDO...', `PATCH /reservas/${id}...`, false);
     const res = await apiRequest('PATCH', `/reservas/${encodeURIComponent(id)}`, payload);
     if (res.ok) {
       renderSelectedReservation(res.body);
-      setStatus('ok', 'MODIFICADA (200)', `Reserva ${id} actualizada y caché Redis invalidado.`, false);
+      setStatus('ok', 'MODIFICADA (200)', `Reserva ${id} actualizada.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `RECHAZADA (${res.status})`, (res.body && res.body.mensaje) || 'Error al modificar.', true);
+      setStatus('error', `RECHAZADA (${res.status})`, friendlyErrorMessage(res, 'Error al modificar.'), true);
     }
   }
 
-  async function handleCancel() {
+  async function handleTechCancel() {
     const id = requireSelectedId();
     if (!id) return;
-    state.lastAction = handleCancel;
+    state.lastAction = handleTechCancel;
     const motivo = $('cancelMotivo').value;
-    setStatus('loading', 'CANCELANDO...', `Enviando POST /reservas/${id}/cancelar...`, false);
+    setStatus('loading', 'CANCELANDO...', `POST /reservas/${id}/cancelar...`, false);
     const res = await apiRequest('POST', `/reservas/${encodeURIComponent(id)}/cancelar`, { motivo });
     if (res.ok) {
       renderSelectedReservation(res.body);
-      setStatus('warn', 'CANCELADA (200)', `Reserva ${id} cancelada. Revisá el historial para ver cargo M7.`, false);
+      setStatus('warn', 'CANCELADA (200)', `Reserva ${id} cancelada.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `RECHAZADA (${res.status})`, (res.body && res.body.mensaje) || 'No se pudo cancelar.', true);
+      setStatus('error', `RECHAZADA (${res.status})`, friendlyErrorMessage(res, 'Error al cancelar.'), true);
     }
   }
 
@@ -489,25 +919,20 @@
     ]);
     if (r1.ok) renderSelectedReservation(r1.body);
     else if (r2.ok) renderSelectedReservation(r2.body);
-    setStatus(
-      'ok',
-      'CONCURRENCIA',
-      `Resultado paralelo: HTTP ${r1.status} y HTTP ${r2.status} (esperado: 200 y 409, un solo cobro M7).`,
-      false
-    );
+    setStatus('ok', 'CONCURRENCIA', `Resultado paralelo: HTTP ${r1.status} y HTTP ${r2.status} (esperado: 200 y 409).`, false);
   }
 
-  async function handleActivate() {
+  async function handleTechActivate() {
     const id = requireSelectedId();
     if (!id) return;
-    state.lastAction = handleActivate;
-    setStatus('loading', 'ACTIVANDO...', `Enviando POST /reservas/${id}/activar hacia M5...`, false);
+    state.lastAction = handleTechActivate;
+    setStatus('loading', 'ACTIVANDO...', `POST /reservas/${id}/activar hacia M5...`, false);
     const res = await apiRequest('POST', `/reservas/${encodeURIComponent(id)}/activar`);
     if (res.ok) {
       renderSelectedReservation(res.body);
-      setStatus('ok', 'DESPACHADA (200)', `Solicitud M5: ${res.body.solicitudDespachoId || '-'}.`, false);
+      setStatus('ok', 'DESPACHADA (200)', `Solicitud M5: ${res.body.solicitudDespachoId || '-'}.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `RECHAZADA (${res.status})`, (res.body && res.body.mensaje) || 'No se pudo activar.', true);
+      setStatus('error', `RECHAZADA (${res.status})`, friendlyErrorMessage(res, 'Error al activar.'), true);
     }
   }
 
@@ -520,12 +945,7 @@
       apiRequest('POST', `/reservas/${encodeURIComponent(id)}/activar`)
     ]);
     if (r1.ok) renderSelectedReservation(r1.body);
-    setStatus(
-      'ok',
-      'CONCURRENCIA',
-      `Activación paralela: HTTP ${r1.status} y HTTP ${r2.status} (ambas deben devolver el mismo solicitudDespachoId o 409 en vuelo).`,
-      false
-    );
+    setStatus('ok', 'CONCURRENCIA', `Activación paralela: HTTP ${r1.status} y HTTP ${r2.status} (mismo solicitudDespachoId o 409 en vuelo).`, false);
   }
 
   async function handleWebhook() {
@@ -537,80 +957,156 @@
       resultado: $('webhookResultado').value,
       fecha: new Date().toISOString()
     };
-    setStatus('loading', 'WEBHOOK M5...', `Enviando POST /reservas/${id}/despacho...`, false);
+    setStatus('loading', 'WEBHOOK M5...', `POST /reservas/${id}/despacho...`, false);
     const res = await apiRequest('POST', `/reservas/${encodeURIComponent(id)}/despacho`, payload);
     if (res.ok) {
-      setStatus('ok', `WEBHOOK (${res.status})`, `${res.body.mensaje} Estado actual: ${res.body.estadoActual}.`, false);
+      setStatus('ok', `WEBHOOK (${res.status})`, `${res.body.mensaje} Estado: ${res.body.estadoActual}.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `RECHAZADO (${res.status})`, (res.body && res.body.mensaje) || 'Error en webhook.', true);
+      setStatus('error', `RECHAZADO (${res.status})`, friendlyErrorMessage(res, 'Error en webhook.'), true);
     }
   }
 
-  async function handleHistory() {
+  async function handleTechHistory() {
     const id = requireSelectedId();
     if (!id) return;
-    state.lastAction = handleHistory;
-    setStatus('loading', 'HISTORIAL...', `Consultando GET /reservas/${id}/historial...`, false);
+    state.lastAction = handleTechHistory;
+    setStatus('loading', 'HISTORIAL...', `GET /reservas/${id}/historial...`, false);
     const res = await apiRequest('GET', `/reservas/${encodeURIComponent(id)}/historial`);
     if (res.ok) {
-      renderHistory(res.body);
-      setStatus('ok', 'HISTORIAL (200)', `${res.body.length} evento(s) de auditoría recuperados.`, false);
+      renderTimelineInto($('historyList'), res.body);
+      setStatus('ok', 'HISTORIAL (200)', `${res.body.length} evento(s) recuperados.`, false, `${res.durationMs} ms`);
     } else {
-      setStatus('error', `ERROR (${res.status})`, (res.body && res.body.mensaje) || 'No se pudo obtener historial.', true);
+      setStatus('error', `ERROR (${res.status})`, friendlyErrorMessage(res, 'Error al consultar historial.'), true);
     }
   }
 
-  // ---------- INIT & EVENTS ----------
+  // ==================== INIT ====================
 
   function init() {
-    $('apiBaseUrl').value = window.location.protocol.startsWith('http')
-      ? window.location.origin
-      : 'http://localhost:8089';
-
+    $('apiBaseUrl').value = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8089';
     $('createIdempKey').value = generateUuid();
     setOffsetFecha(120);
+    setClientDateOffset(120);
+
+    const savedMode = localStorage.getItem('m9_ui_mode') || 'client';
+    switchMode(savedMode);
 
     const savedToken = localStorage.getItem('m9_ui_token');
-    if (savedToken) {
-      $('jwtToken').value = savedToken;
-    }
+    if (savedToken) $('jwtToken').value = savedToken;
     updateJwtPreview();
     updateCurlPreview();
 
-    $('btnHealth').addEventListener('click', checkHealth);
+    // Navbar
+    $('btnModeClient').addEventListener('click', () => {
+      switchMode('client');
+      if ($('jwtToken').value.trim()) loadClientReservations(state.clientPage, true);
+    });
+    $('btnModeTech').addEventListener('click', () => switchMode('tech'));
+    $('btnHealthPill').addEventListener('click', () => checkHealth(false));
+    $('btnHealth').addEventListener('click', () => checkHealth(false));
+    $('btnOpenSession').addEventListener('click', () => openModal('modalSession'));
     $('btnRetryLast').addEventListener('click', () => {
       if (typeof state.lastAction === 'function') state.lastAction();
     });
 
-    $('jwtToken').addEventListener('input', updateJwtPreview);
-    $('jwksMockUrl').addEventListener('input', updateCurlPreview);
-    $('mockSub').addEventListener('input', updateCurlPreview);
-    $('mockRolePreset').addEventListener('change', updateCurlPreview);
-
-    $('btnCopyCurlToken').addEventListener('click', async () => {
-      const cmd = $('curlTokenPreview').textContent;
-      try {
-        await navigator.clipboard.writeText(cmd);
-        setStatus('ok', 'COPIADO', 'Comando curl copiado al portapapeles. Pegalo en la terminal para obtener el JWT RS256.', false);
-      } catch {
-        setStatus('warn', 'COPIAR', 'Copiá manualmente el comando curl mostrado abajo.', false);
-      }
+    // Modals close
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+    });
+    document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+      bg.addEventListener('click', (e) => {
+        if (e.target === bg) bg.classList.add('hidden');
+      });
     });
 
+    // Session modal
+    $('jwtToken').addEventListener('input', updateJwtPreview);
+    $('btnApplyToken').addEventListener('click', () => {
+      updateJwtPreview();
+      closeModal('modalSession');
+      if ($('jwtToken').value.trim()) {
+        setStatus('ok', 'SESIÓN CONECTADA', `Token cargado (${$('sessionLabel').textContent}).`, false);
+        loadClientReservations(1, true);
+      }
+    });
+    $('btnPasteToken').addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          $('jwtToken').value = text.trim();
+          updateJwtPreview();
+        }
+      } catch {
+        setStatus('warn', 'PORTAPAPELES', 'Pegá manualmente el token con Ctrl+V.', false);
+      }
+    });
     $('btnClearToken').addEventListener('click', () => {
       $('jwtToken').value = '';
       updateJwtPreview();
-      setStatus('warn', 'SIN TOKEN', 'Token eliminado. Las llamadas protegidas ahora devolverán 401.', false);
+      closeModal('modalSession');
+      $('clientTripsList').textContent = '';
+      $('clientEmptyState').classList.remove('hidden');
+      $('clientPager').classList.add('hidden');
+      setStatus('warn', 'SESIÓN CERRADA', 'Se eliminó el token JWT. Las operaciones protegidas devolverán 401.', false);
     });
 
-    $('btnNewIdemp').addEventListener('click', () => {
-      $('createIdempKey').value = generateUuid();
+    $('jwksMockUrl').addEventListener('input', updateCurlPreview);
+    $('mockSub').addEventListener('input', updateCurlPreview);
+    $('mockRolePreset').addEventListener('change', updateCurlPreview);
+    $('btnCopyCurlToken').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('curlTokenPreview').textContent);
+        setStatus('ok', 'COPIADO', 'Comando curl copiado. Ejecutalo en tu terminal para generar el JWT.', false);
+      } catch {
+        setStatus('warn', 'COPIAR', 'Copiá manualmente el comando curl mostrado.', false);
+      }
     });
 
+    // Client View events
+    document.querySelectorAll('.chip-row[data-target] .place-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const target = chip.parentElement.getAttribute('data-target');
+        if (target === 'origin') {
+          $('cOrigenDir').value = chip.dataset.dir;
+          $('cOrigenDir').dataset.alias = chip.dataset.alias || '';
+          $('cOrigenLat').value = chip.dataset.lat;
+          $('cOrigenLng').value = chip.dataset.lng;
+        } else {
+          $('cDestinoDir').value = chip.dataset.dir;
+          $('cDestinoDir').dataset.alias = chip.dataset.alias || '';
+          $('cDestinoLat').value = chip.dataset.lat;
+          $('cDestinoLng').value = chip.dataset.lng;
+        }
+      });
+    });
+
+    $('vehAuto').addEventListener('click', () => selectVehicle('AUTO'));
+    $('vehMoto').addEventListener('click', () => selectVehicle('MOTO'));
+
+    document.querySelectorAll('[data-client-offset]').forEach((btn) => {
+      btn.addEventListener('click', () => setClientDateOffset(Number(btn.getAttribute('data-client-offset'))));
+    });
+
+    $('formClientCreate').addEventListener('submit', handleClientCreate);
+    $('btnClientRefresh').addEventListener('click', () => loadClientReservations(state.clientPage, false));
+    $('btnClientFilterGo').addEventListener('click', () => loadClientReservations(1, false));
+    $('btnClientPrev').addEventListener('click', () => loadClientReservations(Math.max(1, state.clientPage - 1), false));
+    $('btnClientNext').addEventListener('click', () => loadClientReservations(Math.min(state.clientTotalPages, state.clientPage + 1), false));
+
+    $('formClientPatch').addEventListener('submit', handleClientPatch);
+    $('formClientCancel').addEventListener('submit', handleClientCancel);
+    document.querySelectorAll('.reason-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        $('mCancelMotivo').value = chip.getAttribute('data-reason') || '';
+      });
+    });
+
+    // QA / Tech View events
+    $('btnNewIdemp').addEventListener('click', () => { $('createIdempKey').value = generateUuid(); });
     $('btnReuseIdemp').addEventListener('click', () => {
       if (state.lastIdempKey) {
         $('createIdempKey').value = state.lastIdempKey;
-        setStatus('warn', 'CLAVE REUSADA', 'Se cargó la última claveIdempotencia (mismos datos → 200, datos distintos → 409).', false);
+        setStatus('warn', 'CLAVE REUSADA', 'Se cargó la última claveIdempotencia (mismos datos → 200, distintos → 409).', false);
       }
     });
 
@@ -621,16 +1117,14 @@
     $('btnPresetOutOfBounds').addEventListener('click', () => {
       $('origenLat').value = '15.0';
       $('origenLng').value = '-58.98';
-      setStatus('warn', 'PRESET 422', 'Coordenadas fuera de cobertura cargadas (lat > 0 en mock M4).', false);
+      setStatus('warn', 'PRESET 422', 'Coordenadas fuera de cobertura cargadas (lat > 0).', false);
     });
-
     $('btnPresetSameOriginDest').addEventListener('click', () => {
       $('destinoDir').value = $('origenDir').value;
       $('destinoLat').value = $('origenLat').value;
       $('destinoLng').value = $('origenLng').value;
       setStatus('warn', 'PRESET 400', 'Origen y destino igualados para probar 400 ORIGEN_DESTINO_IGUALES.', false);
     });
-
     $('btnPresetValidCoords').addEventListener('click', () => {
       $('origenDir').value = 'French 414, Resistencia, Chaco';
       $('origenLat').value = '-27.4514';
@@ -640,30 +1134,31 @@
       $('destinoLng').value = '-58.9839';
     });
 
-    $('formCreate').addEventListener('submit', handleCreate);
-    $('btnList').addEventListener('click', handleList);
+    $('formCreate').addEventListener('submit', handleTechCreate);
+    $('btnList').addEventListener('click', handleTechList);
     $('btnPrevPage').addEventListener('click', () => {
-      const cur = Math.max(1, Number($('listPage').value) - 1);
-      $('listPage').value = String(cur);
-      handleList();
+      $('listPage').value = String(Math.max(1, Number($('listPage').value) - 1));
+      handleTechList();
     });
     $('btnNextPage').addEventListener('click', () => {
-      const cur = Math.min(state.totalPages, Number($('listPage').value) + 1);
-      $('listPage').value = String(cur);
-      handleList();
+      $('listPage').value = String(Math.min(state.techTotalPages, Number($('listPage').value) + 1));
+      handleTechList();
     });
     $('btnGetById').addEventListener('click', handleGetById);
 
-    $('btnPatch').addEventListener('click', () => handlePatch(false));
-    $('btnPatchEmpty').addEventListener('click', () => handlePatch(true));
-    $('btnCancel').addEventListener('click', handleCancel);
+    $('btnPatch').addEventListener('click', () => handleTechPatch(false));
+    $('btnPatchEmpty').addEventListener('click', () => handleTechPatch(true));
+    $('btnCancel').addEventListener('click', handleTechCancel);
     $('btnCancelParallel').addEventListener('click', handleCancelParallel);
-    $('btnActivate').addEventListener('click', handleActivate);
+    $('btnActivate').addEventListener('click', handleTechActivate);
     $('btnActivateParallel').addEventListener('click', handleActivateParallel);
     $('btnWebhook').addEventListener('click', handleWebhook);
-    $('btnHistory').addEventListener('click', handleHistory);
-    $('btnClearLog').addEventListener('click', () => {
-      $('httpConsole').textContent = '';
+    $('btnHistory').addEventListener('click', handleTechHistory);
+
+    $('btnClearLog').addEventListener('click', () => { $('httpConsole').textContent = ''; });
+    $('btnToggleLogOrder').addEventListener('click', () => {
+      state.logNewestBottom = !state.logNewestBottom;
+      $('btnToggleLogOrder').textContent = state.logNewestBottom ? '⬇ Nuevos abajo' : '⬆ Nuevos arriba';
     });
 
     document.querySelectorAll('.tab').forEach((tab) => {
@@ -676,7 +1171,10 @@
       });
     });
 
-    checkHealth();
+    checkHealth(true);
+    if ($('jwtToken').value.trim()) {
+      loadClientReservations(1, true);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -79,8 +79,9 @@ describe('Seguridad, Concurrencia, Validaciones y Máquina de Estados (TP2 Harde
     expect(res.body.codigo).toBe('ID_INVALIDO');
   });
 
-  it('debe rechazar creación si origen y destino son idénticos (400 ORIGEN_DESTINO_IGUALES)', async () => {
-    const res = await request(app)
+  it('debe rechazar creación si origen y destino son idénticos por dirección o por coordenadas (400 ORIGEN_DESTINO_IGUALES)', async () => {
+    // 1. Misma dirección y mismas coordenadas
+    const res1 = await request(app)
       .post('/reservas')
       .set('Authorization', `Bearer ${tokenClienteA}`)
       .send({
@@ -93,8 +94,42 @@ describe('Seguridad, Concurrencia, Validaciones y Máquina de Estados (TP2 Harde
         zonaHoraria: 'America/Argentina/Buenos_Aires'
       });
 
-    expect(res.status).toBe(400);
-    expect(res.body.codigo).toBe('ORIGEN_DESTINO_IGUALES');
+    expect(res1.status).toBe(400);
+    expect(res1.body.codigo).toBe('ORIGEN_DESTINO_IGUALES');
+
+    // 2. Misma dirección de texto aunque difieran coordenadas
+    const res2 = await request(app)
+      .post('/reservas')
+      .set('Authorization', `Bearer ${tokenClienteA}`)
+      .send({
+        claveIdempotencia: uuidv4(),
+        clienteId: clienteA,
+        origen: { direccion: 'French 414, Resistencia', latitud: -27.4514, longitud: -58.9867 },
+        destino: { direccion: '  french 414, resistencia ', latitud: -27.4606, longitud: -58.9839 },
+        tipoVehiculo: 'AUTO',
+        fechaHora: fechaValida,
+        zonaHoraria: 'America/Argentina/Buenos_Aires'
+      });
+
+    expect(res2.status).toBe(400);
+    expect(res2.body.codigo).toBe('ORIGEN_DESTINO_IGUALES');
+
+    // 3. Mismas coordenadas aunque difiera la etiqueta de dirección
+    const res3 = await request(app)
+      .post('/reservas')
+      .set('Authorization', `Bearer ${tokenClienteA}`)
+      .send({
+        claveIdempotencia: uuidv4(),
+        clienteId: clienteA,
+        origen: { direccion: 'UTN FRRe', latitud: -27.4514, longitud: -58.9867 },
+        destino: { direccion: 'French 414', latitud: -27.4514, longitud: -58.9867 },
+        tipoVehiculo: 'AUTO',
+        fechaHora: fechaValida,
+        zonaHoraria: 'America/Argentina/Buenos_Aires'
+      });
+
+    expect(res3.status).toBe(400);
+    expect(res3.body.codigo).toBe('ORIGEN_DESTINO_IGUALES');
   });
 
   it('debe rechazar paginación inválida (size > 100 o page no numérico)', async () => {

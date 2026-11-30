@@ -42,7 +42,7 @@ const validarOrigenDestinoDistintos = (origen: Direccion, destino: Direccion): v
   const mismaDireccion =
     origen.direccion.trim().toLowerCase() === destino.direccion.trim().toLowerCase();
 
-  if (mismasCoords && mismaDireccion) {
+  if (mismasCoords || mismaDireccion) {
     throw new AppError({
       status: 400,
       code: 'ORIGEN_DESTINO_IGUALES',
@@ -643,7 +643,9 @@ export class ReservationService {
           cliente_id: reserva.clienteId,
           tarifa_estimada: reserva.tarifaEstimada || 0,
           cancelacion_tardia: esCancelacionTardia,
-          minutos_anticipacion: minutosRestantes
+          minutos_anticipacion: minutosRestantes,
+          tipo_vehiculo: reserva.tipoVehiculo,
+          motivo: motivo.trim()
         },
         requestId
       );

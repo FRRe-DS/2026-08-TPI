@@ -74,10 +74,10 @@ describe('RabbitMQ Event Publisher (RNF-10 / RF-8.8 / RNF-09)', () => {
     );
   });
 
-  it('NO debe enviar HTTP fallback a M8 si RabbitMQ ya publicó el evento exitosamente (evita doble envío)', async () => {
+  it('debe publicar en RabbitMQ y entregar vía POST /api/v1/eventos (contrato M8 EventoEntrada) cuando useExternalMocks = false', async () => {
     config.services.useExternalMocks = false;
     jest.spyOn(rabbitClient, 'publishEvent').mockResolvedValue(true);
-    const httpSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue({});
+    const httpSpy = jest.spyOn(HttpClient, 'request').mockResolvedValue({ eventoId: 'ok', recibidoEn: new Date().toISOString() });
 
     const evento: M8NotificacionEventoRequest = {
       tipo_evento: 'RESERVA_CONFIRMADA',
@@ -93,7 +93,20 @@ describe('RabbitMQ Event Publisher (RNF-10 / RF-8.8 / RNF-09)', () => {
     };
 
     await M8Client.notificarEvento(evento, 'req-no-dup');
-    expect(httpSpy).not.toHaveBeenCalled();
+    expect(httpSpy).toHaveBeenCalledTimes(1);
+    expect(httpSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/eventos'),
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({
+          eventoId: expect.any(String),
+          tipo: 'RESERVA_CONFIRMADA',
+          origen: 'M9',
+          reservaId: 'test-reserva-no-dup',
+          destinatarios: [{ usuarioId: 'test-cliente-1', rol: 'CLIENTE' }]
+        })
+      })
+    );
   });
 
   it('debe manejar gracefully si el broker de RabbitMQ no está disponible', async () => {

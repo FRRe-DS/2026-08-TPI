@@ -36,10 +36,45 @@ export class M8Client {
     requestId?: string
   ): Promise<void> {
     const eventoId = evento.evento_id || uuidv4();
-    const payloadConId = {
-      ...evento,
-      evento_id: eventoId,
+
+    // Formato oficial del contrato común de M8 (openapi-g7 / openapi-g10: EventoEntrada)
+    const detalle: Record<string, unknown> = {
+      origen: evento.origen_direccion,
+      destino: evento.destino_direccion,
+      fechaProgramada: evento.fecha_hora,
+      zonaHoraria: evento.zona_horaria,
+      tipoVehiculo: evento.tipo_vehiculo
+    };
+    if (evento.motivo_cancelacion) {
+      detalle.motivo = evento.motivo_cancelacion;
+    }
+    if (typeof evento.tarifa_estimada === 'number') {
+      detalle.importe = {
+        monto: evento.tarifa_estimada,
+        moneda: 'ARS'
+      };
+    }
+
+    const eventoContratoM8 = {
       eventoId,
+      tipo: evento.tipo_evento,
+      origen: 'M9',
+      ocurridoEn: evento.ocurrido_en,
+      reservaId: evento.reserva_id,
+      destinatarios: [
+        {
+          usuarioId: evento.cliente_id,
+          rol: 'CLIENTE'
+        }
+      ],
+      detalle
+    };
+
+    const payloadRabbit = {
+      ...eventoContratoM8,
+      tipo_evento: evento.tipo_evento,
+      reserva_id: evento.reserva_id,
+      evento_id: eventoId,
       requestId
     };
 
@@ -48,7 +83,7 @@ export class M8Client {
 
     let publishedToBroker = false;
     try {
-      publishedToBroker = await rabbitClient.publishEvent(routingKey, payloadConId);
+      publishedToBroker = await rabbitClient.publishEvent(routingKey, payloadRabbit);
     } catch {
       publishedToBroker = false;
     }
@@ -61,30 +96,31 @@ export class M8Client {
         reservaId: evento.reserva_id,
         requestId
       });
-      return;
     }
 
     // 2. Modo mock en tests/desarrollo
     if (config.services.useExternalMocks) {
-      logger.info(`[M8Client Mock] Notificación enviada: ${evento.tipo_evento}`, {
-        component: 'm8Client',
-        eventoId,
-        reservaId: evento.reserva_id,
-        requestId
-      });
+      if (!publishedToBroker) {
+        logger.info(`[M8Client Mock] Notificación enviada: ${evento.tipo_evento}`, {
+          component: 'm8Client',
+          eventoId,
+          reservaId: evento.reserva_id,
+          requestId
+        });
+      }
       return;
     }
 
-    // 3. Fallback síncrono HTTP hacia M8 únicamente cuando RabbitMQ no publicó
-    const url = `${config.services.m8NotificacionesUrl}/api/v1/notificaciones/eventos`;
+    // 3. Entrega HTTP oficial al contrato M8 (POST /api/v1/eventos -> 202 Accepted con idempotencia por eventoId)
+    const url = `${config.services.m8NotificacionesUrl}/api/v1/eventos`;
     try {
       await HttpClient.request(url, {
         method: 'POST',
-        body: payloadConId,
+        body: eventoContratoM8,
         requestId,
         timeoutMs: 2000
       });
-      logger.info(`Evento ${evento.tipo_evento} entregado a M8 por HTTP fallback`, {
+      logger.info(`Evento ${evento.tipo_evento} entregado a M8 vía POST /api/v1/eventos`, {
         component: 'm8Client',
         eventoId,
         reservaId: evento.reserva_id,

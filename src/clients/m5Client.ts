@@ -28,18 +28,34 @@ export class M5Client {
       return this.mockActivarSolicitud(data);
     }
 
-    const url = `${config.services.m5DespachoUrl}/api/v1/solicitudes`;
+    const url = `${config.services.m5DespachoUrl}/solicitudes/desde-reserva`;
+    const body: Record<string, unknown> = {
+      reserva_id: data.reserva_id,
+      cliente_id: data.cliente_id,
+      origen_latitud: data.origen.latitud,
+      origen_longitud: data.origen.longitud,
+      destino_latitud: data.destino.latitud,
+      destino_longitud: data.destino.longitud,
+      tipo_vehiculo: data.tipo_vehiculo
+    };
+    if (typeof data.tarifa_estimada === 'number' && data.tarifa_estimada >= 0) {
+      body.tarifa_estimada = {
+        moneda: 'ARS',
+        total_estimado: data.tarifa_estimada
+      };
+    }
+
     try {
-      const response = await HttpClient.request<M5CrearSolicitudResponse>(url, {
+      const response = await HttpClient.request<{ solicitud_id: string }>(url, {
         method: 'POST',
         headers: {
           'Idempotency-Key': idempotencyKey
         },
-        body: data,
+        body,
         requestId,
         retries: 2 // Reintentos progresivos seguros gracias a la Idempotency-Key
       });
-      return response;
+      return { solicitud_id: response.solicitud_id };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
