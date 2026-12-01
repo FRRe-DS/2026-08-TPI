@@ -70,17 +70,22 @@
     return isNaN(d.getTime()) ? val : d.toISOString();
   }
 
+  const SVG_ICONS = {
+    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    loading: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+  };
+
   function setStatus(kind, badgeText, message, allowRetry, metaText) {
     const banner = $('statusBanner');
     banner.className = 'banner banner-' + kind;
-    const icons = {
-      idle: '👋',
-      loading: '⏳',
-      ok: '✅',
-      warn: '⚠️',
-      error: '❌'
-    };
-    $('statusIcon').textContent = icons[kind] || 'ℹ️';
+    const iconKey = kind === 'idle' ? 'info' : kind;
+    $('statusIcon').innerHTML = SVG_ICONS[iconKey] || SVG_ICONS.info;
     $('statusBadge').textContent = badgeText;
     $('statusMessage').textContent = message;
     $('statusMeta').textContent = metaText || '';
@@ -177,7 +182,7 @@
       $('jwtSub').textContent = '-';
       $('jwtRoles').textContent = '-';
       $('jwtExp').textContent = '-';
-      $('sessionIcon').textContent = '🔒';
+      $('sessionIcon').innerHTML = SVG_ICONS.lock;
       $('sessionLabel').textContent = 'Conectar sesión';
       chip.classList.remove('signed-in');
       $('clientRoleFilterBar').classList.add('hidden');
@@ -192,7 +197,7 @@
       $('jwtSub').textContent = '(no decodificable)';
       $('jwtRoles').textContent = '-';
       $('jwtExp').textContent = '-';
-      $('sessionIcon').textContent = '⚠️';
+      $('sessionIcon').innerHTML = SVG_ICONS.warn;
       $('sessionLabel').textContent = 'Token inválido';
       chip.classList.remove('signed-in');
       return;
@@ -218,7 +223,7 @@
 
     const mainRole = rolesList[0] || 'USUARIO';
     const shortSub = decoded.sub ? (decoded.sub.length > 12 ? decoded.sub.slice(0, 8) + '…' : decoded.sub) : '';
-    $('sessionIcon').textContent = expired ? '⌛' : isPrivilegedRole(rolesList) ? '🛡️' : '👤';
+    $('sessionIcon').innerHTML = expired ? SVG_ICONS.loading : isPrivilegedRole(rolesList) ? SVG_ICONS.shield : SVG_ICONS.user;
     $('sessionLabel').textContent = expired ? 'Sesión vencida' : `${mainRole} · ${shortSub}`;
     chip.classList.toggle('signed-in', !expired);
 
@@ -549,7 +554,9 @@
   function selectVehicle(v) {
     $('cTipoVehiculo').value = v;
     $('vehAuto').classList.toggle('active', v === 'AUTO');
+    $('vehAuto').setAttribute('aria-pressed', String(v === 'AUTO'));
     $('vehMoto').classList.toggle('active', v === 'MOTO');
+    $('vehMoto').setAttribute('aria-pressed', String(v === 'MOTO'));
   }
 
   async function handleClientCreate(e) {
@@ -601,7 +608,7 @@
       renderSelectedReservation(r);
       setStatus(
         'ok',
-        '¡RESERVA CONFIRMADA!',
+        'RESERVA CONFIRMADA',
         `Viaje en ${r.tipoVehiculo === 'MOTO' ? 'Moto' : 'Auto'} para el ${formatHumanDate(r.fechaHora)} · Tarifa estimada: ${formatMoney(r.tarifaEstimada, r.moneda)}.`,
         false,
         `${res.durationMs} ms`
@@ -667,11 +674,11 @@
       card.className = 'trip-card';
 
       const statusLabels = {
-        CONFIRMADA: '✓ Confirmada',
-        ACTIVADA: '🚗 En despacho',
-        PENDIENTE: '⏳ Pendiente',
-        CANCELADA: '✕ Cancelada',
-        VENCIDA: '⌛ Vencida'
+        CONFIRMADA: 'Confirmada',
+        ACTIVADA: 'En despacho',
+        PENDIENTE: 'Pendiente',
+        CANCELADA: 'Cancelada',
+        VENCIDA: 'Vencida'
       };
 
       const canModify = (r.estado === 'CONFIRMADA' || r.estado === 'PENDIENTE') && !r.solicitudDespachoId;
@@ -681,7 +688,7 @@
         <div class="trip-top">
           <div class="trip-badges">
             <span class="status-pill st-${r.estado}">${statusLabels[r.estado] || r.estado}</span>
-            <span class="pill pill-muted">${r.tipoVehiculo === 'MOTO' ? '🏍️ Moto' : '🚗 Auto'}</span>
+            <span class="pill pill-muted">${r.tipoVehiculo === 'MOTO' ? 'Moto' : 'Auto'}</span>
             ${r.solicitudDespachoId ? '<span class="pill pill-ok">Despacho enviado</span>' : ''}
           </div>
           <div class="trip-price">${formatMoney(r.tarifaEstimada, r.moneda)}</div>
@@ -693,10 +700,10 @@
         </div>
 
         <div class="trip-meta">
-          <span>🗓️ ${escapeHtml(formatHumanDate(r.fechaHora))}</span>
-          <span>🌐 ${escapeHtml(r.zonaHoraria || '')}</span>
+          <span>Fecha: ${escapeHtml(formatHumanDate(r.fechaHora))}</span>
+          <span>Zona: ${escapeHtml(r.zonaHoraria || '')}</span>
           <span>ID: <code>${escapeHtml((r.id || '').slice(0, 8))}</code></span>
-          ${r.motivoCancelacion ? `<span>📝 Motivo: ${escapeHtml(r.motivoCancelacion)}</span>` : ''}
+          ${r.motivoCancelacion ? `<span>Motivo: ${escapeHtml(r.motivoCancelacion)}</span>` : ''}
         </div>
 
         <div class="trip-actions"></div>
@@ -708,14 +715,14 @@
         const btnEdit = document.createElement('button');
         btnEdit.type = 'button';
         btnEdit.className = 'btn btn-ghost btn-xs';
-        btnEdit.textContent = '✏️ Reprogramar';
+        btnEdit.textContent = 'Reprogramar';
         btnEdit.addEventListener('click', () => openRescheduleModal(r));
         actions.appendChild(btnEdit);
 
         const btnCancel = document.createElement('button');
         btnCancel.type = 'button';
         btnCancel.className = 'btn btn-danger-outline btn-xs';
-        btnCancel.textContent = '✕ Cancelar';
+        btnCancel.textContent = 'Cancelar';
         btnCancel.addEventListener('click', () => openCancelModal(r));
         actions.appendChild(btnCancel);
       }
@@ -724,7 +731,7 @@
         const btnAct = document.createElement('button');
         btnAct.type = 'button';
         btnAct.className = 'btn btn-primary btn-xs';
-        btnAct.textContent = r.solicitudDespachoId ? '🚀 Re-verificar despacho M5' : '🚀 Activar en M5';
+        btnAct.textContent = r.solicitudDespachoId ? 'Re-verificar despacho M5' : 'Activar en M5';
         btnAct.addEventListener('click', () => activateFromClientCard(r));
         actions.appendChild(btnAct);
       }
@@ -732,7 +739,7 @@
       const btnHist = document.createElement('button');
       btnHist.type = 'button';
       btnHist.className = 'btn btn-ghost btn-xs';
-      btnHist.textContent = '📋 Historial';
+      btnHist.textContent = 'Historial';
       btnHist.addEventListener('click', () => openHistoryModal(r));
       actions.appendChild(btnHist);
 
@@ -857,13 +864,13 @@
     }
 
     const labels = {
-      RESERVA_CREADA: '🆕 Reserva creada',
-      RESERVA_CONFIRMADA: '✅ Reserva confirmada',
-      RESERVA_MODIFICADA: '✏️ Reserva modificada',
-      RESERVA_RECORDATORIO: '🔔 Recordatorio enviado',
-      RESERVA_ACTIVADA: '🚀 Activada en despacho (M5)',
-      RESERVA_CANCELADA: '✕ Reserva cancelada',
-      RESERVA_VENCIDA: '⌛ Reserva vencida'
+      RESERVA_CREADA: 'Reserva creada',
+      RESERVA_CONFIRMADA: 'Reserva confirmada',
+      RESERVA_MODIFICADA: 'Reserva modificada',
+      RESERVA_RECORDATORIO: 'Recordatorio enviado',
+      RESERVA_ACTIVADA: 'Activada en despacho (M5)',
+      RESERVA_CANCELADA: 'Reserva cancelada',
+      RESERVA_VENCIDA: 'Reserva vencida'
     };
 
     events.forEach((ev) => {
@@ -1179,6 +1186,11 @@
         if (e.target === bg) bg.classList.add('hidden');
       });
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach((m) => m.classList.add('hidden'));
+      }
+    });
 
     // Session modal
     $('btnKeycloakLogin').addEventListener('click', startKeycloakPkceLogin);
@@ -1336,7 +1348,7 @@
     $('btnClearLog').addEventListener('click', () => { $('httpConsole').textContent = ''; });
     $('btnToggleLogOrder').addEventListener('click', () => {
       state.logNewestBottom = !state.logNewestBottom;
-      $('btnToggleLogOrder').textContent = state.logNewestBottom ? '⬇ Nuevos abajo' : '⬆ Nuevos arriba';
+      $('btnToggleLogOrder').textContent = state.logNewestBottom ? 'Nuevos abajo' : 'Nuevos arriba';
     });
 
     document.querySelectorAll('.tab').forEach((tab) => {

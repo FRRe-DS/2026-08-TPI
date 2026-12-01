@@ -3,10 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>M9 Reservas — Programá tu Viaje</title>
+  <title>M9 Reservas — Viajes Programados</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <a href="#mainContent" class="skip-link visually-hidden">Ir al contenido principal</a>
+
   <!-- BARRA SUPERIOR -->
   <header class="navbar">
     <div class="brand">
@@ -17,68 +19,73 @@
       </div>
     </div>
 
-    <nav class="mode-switch" role="tablist" aria-label="Modo de vista">
+    <nav class="mode-switch" role="tablist" aria-label="Modo de interfaz">
       <button id="btnModeClient" class="mode-btn active" type="button" role="tab" aria-selected="true">
-        🧭 Vista Cliente
+        Vista Cliente
       </button>
       <button id="btnModeTech" class="mode-btn" type="button" role="tab" aria-selected="false">
-        🛠️ Consola QA
+        Consola QA
       </button>
     </nav>
 
     <div class="nav-right">
       <button id="btnHealthPill" class="health-chip chip-muted" type="button" title="Consultar estado del servicio (/health)">
-        <span class="dot"></span>
+        <span class="dot" aria-hidden="true"></span>
         <span id="healthChipText">Verificando...</span>
       </button>
+      <a class="nav-link" href="/docs" target="_blank" rel="noreferrer">API Docs</a>
       <button id="btnOpenSession" class="session-chip" type="button">
-        <span id="sessionIcon">🔒</span>
+        <span id="sessionIcon" class="session-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </span>
         <span id="sessionLabel">Conectar sesión</span>
       </button>
-      <a class="nav-link" href="/docs" target="_blank" rel="noreferrer" title="Documentación OpenAPI">Swagger</a>
     </div>
   </header>
 
-  <!-- BANNER DE FEEDBACK GLOBAL (RNF-15: carga, confirmación, rechazo, cancelación, error y recuperación) -->
-  <div class="container">
+  <!-- CONTENIDO PRINCIPAL -->
+  <div id="mainContent" class="container" tabindex="-1">
+    <!-- BANNER DE FEEDBACK GLOBAL (RNF-15) -->
     <section id="statusBanner" class="banner banner-idle" aria-live="polite">
       <div class="banner-body">
-        <span id="statusIcon" class="banner-icon">👋</span>
+        <span id="statusIcon" class="banner-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        </span>
         <div>
           <div class="banner-title-row">
-            <strong id="statusBadge">¡Bienvenido!</strong>
+            <strong id="statusBadge">Sesión pendiente</strong>
             <span id="statusMeta" class="banner-meta"></span>
           </div>
-          <p id="statusMessage" class="banner-msg">Conectá tu sesión (botón arriba a la derecha) para programar y administrar tus viajes.</p>
+          <p id="statusMessage" class="banner-msg">Iniciá sesión desde la barra superior para programar y administrar tus viajes.</p>
         </div>
       </div>
       <div class="banner-actions">
-        <button id="btnRetryLast" class="btn btn-warn btn-sm hidden" type="button">↻ Reintentar</button>
+        <button id="btnRetryLast" class="btn btn-warn btn-sm hidden" type="button">Reintentar</button>
       </div>
     </section>
 
     <!-- ====================================================================== -->
-    <!-- VISTA 1: INTERFAZ AMIGABLE PARA EL CLIENTE (RNF-15)                    -->
+    <!-- VISTA 1: INTERFAZ PARA EL CLIENTE (RNF-15)                             -->
     <!-- ====================================================================== -->
     <main id="viewClient" class="client-layout">
       <!-- COLUMNA IZQUIERDA: PROGRAMAR UN VIAJE -->
-      <section class="panel booking-panel">
+      <section class="panel booking-panel" aria-labelledby="bookingHeading">
         <div class="panel-head">
           <div>
-            <h2>Programar un viaje</h2>
-            <p class="subtitle">Elegí origen, destino, vehículo y horario. Validamos disponibilidad y cotizamos al instante.</p>
+            <h2 id="bookingHeading">Programá un viaje</h2>
+            <p class="subtitle">Indicá origen, destino, tipo de vehículo y horario. Cotizamos tu recorrido al instante.</p>
           </div>
         </div>
 
-        <form id="formClientCreate" class="booking-form">
-          <!-- ORIGEN -->
+        <form id="formClientCreate" class="booking-form" aria-labelledby="bookingHeading">
+          <!-- TRAYECTO (ORIGEN Y DESTINO) -->
           <div class="route-card">
             <div class="route-point">
-              <span class="point-dot point-origin" aria-hidden="true"></span>
+              <span class="point-marker point-origin" aria-hidden="true"></span>
               <div class="route-input-wrap">
-                <label class="field-label" for="cOrigenDir">¿Dónde te buscamos? (Origen)</label>
-                <input id="cOrigenDir" type="text" value="French 414, Resistencia, Chaco" placeholder="Ej: French 414, Resistencia" required />
-                <div class="chip-row" data-target="origin">
+                <label class="field-label" for="cOrigenDir">Punto de partida</label>
+                <input id="cOrigenDir" name="origenDireccion" type="text" value="French 414, Resistencia, Chaco" placeholder="Ingresá la dirección de origen" autocomplete="street-address" required />
+                <div class="chip-row" data-target="origin" aria-label="Sugerencias de origen">
                   <button type="button" class="place-chip" data-dir="French 414, Resistencia, Chaco" data-lat="-27.4514" data-lng="-58.9867" data-alias="UTN FRRe">UTN FRRe</button>
                   <button type="button" class="place-chip" data-dir="Plaza 25 de Mayo, Resistencia" data-lat="-27.4519" data-lng="-58.9866" data-alias="Centro">Plaza 25 de Mayo</button>
                   <button type="button" class="place-chip" data-dir="Shopping Sarmiento, Resistencia" data-lat="-27.4378" data-lng="-58.9721" data-alias="Shopping">Shopping</button>
@@ -89,11 +96,11 @@
             <div class="route-connector" aria-hidden="true"></div>
 
             <div class="route-point">
-              <span class="point-dot point-dest" aria-hidden="true"></span>
+              <span class="point-marker point-dest" aria-hidden="true"></span>
               <div class="route-input-wrap">
-                <label class="field-label" for="cDestinoDir">¿A dónde vas? (Destino)</label>
-                <input id="cDestinoDir" type="text" value="Terminal de Ómnibus, Resistencia" placeholder="Ej: Terminal de Ómnibus" required />
-                <div class="chip-row" data-target="dest">
+                <label class="field-label" for="cDestinoDir">Destino</label>
+                <input id="cDestinoDir" name="destinoDireccion" type="text" value="Terminal de Ómnibus, Resistencia" placeholder="Ingresá la dirección de destino" autocomplete="street-address" required />
+                <div class="chip-row" data-target="dest" aria-label="Sugerencias de destino">
                   <button type="button" class="place-chip" data-dir="Terminal de Ómnibus, Resistencia" data-lat="-27.4606" data-lng="-58.9839" data-alias="Terminal">Terminal</button>
                   <button type="button" class="place-chip" data-dir="Aeropuerto Internacional de Resistencia" data-lat="-27.4499" data-lng="-59.0561" data-alias="Aeropuerto">Aeropuerto</button>
                   <button type="button" class="place-chip" data-dir="Hospital Perrando, Resistencia" data-lat="-27.4601" data-lng="-58.9756" data-alias="Hospital">Hosp. Perrando</button>
@@ -102,66 +109,84 @@
             </div>
 
             <details class="coords-details">
-              <summary>Ajustar coordenadas GPS (opcional)</summary>
+              <summary>Coordenadas GPS avanzadas</summary>
               <div class="grid-2 compact-grid">
-                <label class="field"><span>Origen Lat</span><input id="cOrigenLat" type="number" step="0.0001" value="-27.4514" required /></label>
-                <label class="field"><span>Origen Lng</span><input id="cOrigenLng" type="number" step="0.0001" value="-58.9867" required /></label>
-                <label class="field"><span>Destino Lat</span><input id="cDestinoLat" type="number" step="0.0001" value="-27.4606" required /></label>
-                <label class="field"><span>Destino Lng</span><input id="cDestinoLng" type="number" step="0.0001" value="-58.9839" required /></label>
+                <div class="field">
+                  <label for="cOrigenLat">Origen Lat</label>
+                  <input id="cOrigenLat" name="origenLat" type="number" step="0.0001" value="-27.4514" required />
+                </div>
+                <div class="field">
+                  <label for="cOrigenLng">Origen Lng</label>
+                  <input id="cOrigenLng" name="origenLng" type="number" step="0.0001" value="-58.9867" required />
+                </div>
+                <div class="field">
+                  <label for="cDestinoLat">Destino Lat</label>
+                  <input id="cDestinoLat" name="destinoLat" type="number" step="0.0001" value="-27.4606" required />
+                </div>
+                <div class="field">
+                  <label for="cDestinoLng">Destino Lng</label>
+                  <input id="cDestinoLng" name="destinoLng" type="number" step="0.0001" value="-58.9839" required />
+                </div>
               </div>
             </details>
           </div>
 
           <!-- VEHÍCULO -->
           <div class="field-group">
-            <span class="field-label">Tipo de vehículo</span>
-            <div class="vehicle-grid">
-              <button type="button" class="vehicle-card active" data-vehicle="AUTO" id="vehAuto">
-                <span class="vehicle-emoji">🚗</span>
+            <span class="field-label" id="vehicleGroupLabel">Categoría de vehículo</span>
+            <div class="vehicle-grid" role="group" aria-labelledby="vehicleGroupLabel">
+              <button type="button" class="vehicle-card active" data-vehicle="AUTO" id="vehAuto" aria-pressed="true">
+                <span class="vehicle-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2.2-4.4A2 2 0 0 0 15 6.5H9a2 2 0 0 0-1.8 1.1L5 12v5Z"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/><path d="M5 12h14"/></svg>
+                </span>
                 <div class="vehicle-info">
                   <strong>Auto</strong>
-                  <span>Cómodo · hasta 4 personas</span>
+                  <span>Hasta 4 pasajeros</span>
                 </div>
               </button>
-              <button type="button" class="vehicle-card" data-vehicle="MOTO" id="vehMoto">
-                <span class="vehicle-emoji">🏍️</span>
+              <button type="button" class="vehicle-card" data-vehicle="MOTO" id="vehMoto" aria-pressed="false">
+                <span class="vehicle-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M8 17h4l3-6h3"/><path d="M13 7h3l2 4"/><path d="M5.5 14.5 9 11h3"/></svg>
+                </span>
                 <div class="vehicle-info">
                   <strong>Moto</strong>
-                  <span>Rápido y económico · 1 persona</span>
+                  <span>1 pasajero · Ágil</span>
                 </div>
               </button>
             </div>
-            <input type="hidden" id="cTipoVehiculo" value="AUTO" />
+            <input type="hidden" id="cTipoVehiculo" name="tipoVehiculo" value="AUTO" />
           </div>
 
           <!-- FECHA, HORA Y ZONA -->
           <div class="field-group">
             <div class="grid-2">
-              <label class="field">
-                <span>Fecha y hora del viaje</span>
-                <input id="cFechaLocal" type="datetime-local" required />
-              </label>
-              <label class="field">
-                <span>Zona horaria</span>
-                <select id="cZonaHoraria">
+              <div class="field">
+                <label for="cFechaLocal">Fecha y hora</label>
+                <input id="cFechaLocal" name="fechaHora" type="datetime-local" required />
+              </div>
+              <div class="field">
+                <label for="cZonaHoraria">Zona horaria</label>
+                <select id="cZonaHoraria" name="zonaHoraria">
                   <option value="America/Argentina/Buenos_Aires">Argentina (Buenos Aires / Chaco)</option>
                   <option value="America/Argentina/Cordoba">Argentina (Córdoba)</option>
                   <option value="America/Argentina/Mendoza">Argentina (Mendoza)</option>
                   <option value="UTC">UTC</option>
                 </select>
-              </label>
+              </div>
             </div>
-            <div class="chip-row">
-              <button type="button" class="time-chip" data-client-offset="120">⏱️ En 2 horas</button>
-              <button type="button" class="time-chip" data-client-offset="240">⏱️ En 4 horas</button>
-              <button type="button" class="time-chip" data-client-offset="1440">📅 Mañana misma hora</button>
-              <button type="button" class="time-chip" data-client-offset="40">⚡ En 40 min</button>
+            <div class="chip-row" aria-label="Accesos rápidos de horario">
+              <button type="button" class="time-chip" data-client-offset="120">En 2 horas</button>
+              <button type="button" class="time-chip" data-client-offset="240">En 4 horas</button>
+              <button type="button" class="time-chip" data-client-offset="1440">Mañana misma hora</button>
+              <button type="button" class="time-chip" data-client-offset="40">En 40 min</button>
             </div>
           </div>
 
           <div class="info-note">
-            <span>ℹ️</span>
-            <span>Recordá reservar con al menos <strong>30 minutos</strong> de anticipación. Cancelaciones con más de 60 min antes son sin cargo.</span>
+            <span class="info-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            </span>
+            <span>Anticipación mínima de <strong>30 minutos</strong>. Las cancelaciones realizadas con más de 60 minutos de antelación no tienen cargo.</span>
           </div>
 
           <button id="btnClientSubmit" type="submit" class="btn btn-primary btn-lg full-width">
@@ -171,37 +196,39 @@
       </section>
 
       <!-- COLUMNA DERECHA: MIS RESERVAS -->
-      <section class="panel trips-panel">
+      <section class="panel trips-panel" aria-labelledby="tripsHeading">
         <div class="panel-head">
           <div>
-            <h2>Mis reservas</h2>
-            <p class="subtitle" id="clientTripsSubtitle">Consultá, reprogramá o cancelá tus viajes programados.</p>
+            <h2 id="tripsHeading">Mis viajes</h2>
+            <p class="subtitle" id="clientTripsSubtitle">Consultá el estado, reprogramá o cancelá tus reservas programadas.</p>
           </div>
           <div class="head-actions">
-            <button id="btnClientRefresh" class="btn btn-ghost btn-sm" type="button">↻ Actualizar</button>
+            <button id="btnClientRefresh" class="btn btn-ghost btn-sm" type="button">Actualizar</button>
           </div>
         </div>
 
-        <div id="clientRoleFilterBar" class="operator-bar hidden">
-          <label class="field inline-grow">
-            <span>Consultar cliente (vista Operador/Servicio)</span>
-            <input id="cFilterClienteId" type="text" placeholder="UUID del cliente (ej: 11111111-1111-4111-8111-111111111111)" />
-          </label>
+        <search id="clientRoleFilterBar" class="operator-bar hidden">
+          <div class="field inline-grow">
+            <label for="cFilterClienteId">Consultar por cliente (Operador / Servicio)</label>
+            <input id="cFilterClienteId" type="text" autocapitalize="none" spellcheck="false" placeholder="UUID del cliente (ej: 11111111-1111-4111-8111-111111111111)" />
+          </div>
           <button id="btnClientFilterGo" class="btn btn-primary btn-sm" type="button">Buscar</button>
-        </div>
+        </search>
 
         <div id="clientEmptyState" class="empty-state">
-          <div class="empty-icon">🗓️</div>
-          <h3>Todavía no listaste reservas</h3>
-          <p>Conectá tu sesión y tocá <strong>Actualizar</strong>, o creá tu primer viaje programado a la izquierda.</p>
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </div>
+          <h3>Sin reservas en pantalla</h3>
+          <p>Conectá tu sesión y seleccioná <strong>Actualizar</strong>, o programá un nuevo viaje desde el panel izquierdo.</p>
         </div>
 
         <div id="clientTripsList" class="trips-list"></div>
 
         <div id="clientPager" class="pager hidden">
-          <button id="btnClientPrev" class="btn btn-ghost btn-sm" type="button">← Anterior</button>
+          <button id="btnClientPrev" class="btn btn-ghost btn-sm" type="button">Anterior</button>
           <span id="clientPagerInfo" class="pager-info">Página 1 de 1</span>
-          <button id="btnClientNext" class="btn btn-ghost btn-sm" type="button">Siguiente →</button>
+          <button id="btnClientNext" class="btn btn-ghost btn-sm" type="button">Siguiente</button>
         </div>
       </section>
     </main>
@@ -209,10 +236,10 @@
     <!-- ====================================================================== -->
     <!-- VISTA 2: CONSOLA TÉCNICA / QA (TODAS LAS PRUEBAS TP2 & INTEGRACIÓN)    -->
     <!-- ====================================================================== -->
-    <main id="viewTech" class="hidden">
+    <div id="viewTech" class="hidden" aria-label="Consola técnica QA">
       <!-- Barra de salud técnica -->
       <section class="panel health-strip">
-        <div class="health-kv"><span>API_URL</span><input id="apiBaseUrl" type="text" placeholder="http://localhost:8089" /></div>
+        <div class="health-kv"><label for="apiBaseUrl">API_URL</label><input id="apiBaseUrl" type="text" autocapitalize="none" spellcheck="false" placeholder="http://localhost:8089" /></div>
         <div class="health-kv"><span>/health</span><span id="healthHttp" class="pill pill-muted">-</span></div>
         <div class="health-kv"><span>PostgreSQL</span><span id="healthDb" class="pill pill-muted">-</span></div>
         <div class="health-kv"><span>Redis</span><span id="healthRedis" class="pill pill-muted">-</span></div>
@@ -226,7 +253,7 @@
         <div class="tech-col">
           <section class="panel">
             <div class="panel-head">
-              <h2>1. Crear Reserva (QA · Idempotencia y Errores)</h2>
+              <h2>1. Crear Reserva (Idempotencia y Validaciones)</h2>
               <div class="btn-row-tight">
                 <button id="btnNewIdemp" class="btn btn-ghost btn-xs" type="button">Nuevo UUID</button>
                 <button id="btnReuseIdemp" class="btn btn-ghost btn-xs" type="button">Reusar última clave</button>
@@ -235,23 +262,23 @@
 
             <form id="formCreate">
               <div class="grid-2">
-                <label class="field"><span>clienteId</span><input id="createClienteId" type="text" value="11111111-1111-4111-8111-111111111111" required /></label>
-                <label class="field"><span>claveIdempotencia (UUID)</span><input id="createIdempKey" type="text" required /></label>
-                <label class="field">
-                  <span>tipoVehiculo</span>
+                <div class="field"><label for="createClienteId">clienteId</label><input id="createClienteId" type="text" autocapitalize="none" spellcheck="false" value="11111111-1111-4111-8111-111111111111" required /></div>
+                <div class="field"><label for="createIdempKey">claveIdempotencia (UUID)</label><input id="createIdempKey" type="text" autocapitalize="none" spellcheck="false" required /></div>
+                <div class="field">
+                  <label for="createTipoVehiculo">tipoVehiculo</label>
                   <select id="createTipoVehiculo">
                     <option value="AUTO">AUTO</option>
                     <option value="MOTO">MOTO</option>
                   </select>
-                </label>
-                <label class="field"><span>zonaHoraria</span><input id="createZonaHoraria" type="text" value="America/Argentina/Buenos_Aires" required /></label>
+                </div>
+                <div class="field"><label for="createZonaHoraria">zonaHoraria</label><input id="createZonaHoraria" type="text" autocapitalize="none" spellcheck="false" value="America/Argentina/Buenos_Aires" required /></div>
               </div>
 
               <div class="field-group">
-                <label class="field">
-                  <span>fechaHora (ISO 8601)</span>
-                  <input id="createFechaHora" type="text" required />
-                </label>
+                <div class="field">
+                  <label for="createFechaHora">fechaHora (ISO 8601)</label>
+                  <input id="createFechaHora" type="text" autocapitalize="none" spellcheck="false" required />
+                </div>
                 <div class="chip-row">
                   <button type="button" class="place-chip" data-offset-min="120">+2 hs (normal)</button>
                   <button type="button" class="place-chip" data-offset-min="40">+40 min (tardía)</button>
@@ -261,15 +288,27 @@
               </div>
 
               <div class="grid-2">
-                <label class="field"><span>Origen dirección</span><input id="origenDir" type="text" value="French 414, Resistencia, Chaco" required /></label>
-                <label class="field"><span>Destino dirección</span><input id="destinoDir" type="text" value="Terminal de Ómnibus, Resistencia" required /></label>
-                <label class="field"><span>Origen lat / lng</span><div class="pair-inputs"><input id="origenLat" type="number" step="0.0001" value="-27.4514" required /><input id="origenLng" type="number" step="0.0001" value="-58.9867" required /></div></label>
-                <label class="field"><span>Destino lat / lng</span><div class="pair-inputs"><input id="destinoLat" type="number" step="0.0001" value="-27.4606" required /><input id="destinoLng" type="number" step="0.0001" value="-58.9839" required /></div></label>
+                <div class="field"><label for="origenDir">Origen dirección</label><input id="origenDir" type="text" value="French 414, Resistencia, Chaco" required /></div>
+                <div class="field"><label for="destinoDir">Destino dirección</label><input id="destinoDir" type="text" value="Terminal de Ómnibus, Resistencia" required /></div>
+                <div class="field">
+                  <label for="origenLat">Origen lat / lng</label>
+                  <div class="pair-inputs">
+                    <input id="origenLat" type="number" step="0.0001" value="-27.4514" aria-label="Origen latitud" required />
+                    <input id="origenLng" type="number" step="0.0001" value="-58.9867" aria-label="Origen longitud" required />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="destinoLat">Destino lat / lng</label>
+                  <div class="pair-inputs">
+                    <input id="destinoLat" type="number" step="0.0001" value="-27.4606" aria-label="Destino latitud" required />
+                    <input id="destinoLng" type="number" step="0.0001" value="-58.9839" aria-label="Destino longitud" required />
+                  </div>
+                </div>
               </div>
 
               <div class="grid-2">
-                <label class="field"><span>Alias origen (opc.)</span><input id="origenAlias" type="text" value="UTN FRRe" /></label>
-                <label class="field"><span>Alias destino (opc.)</span><input id="destinoAlias" type="text" value="Terminal" /></label>
+                <div class="field"><label for="origenAlias">Alias origen (opc.)</label><input id="origenAlias" type="text" value="UTN FRRe" /></div>
+                <div class="field"><label for="destinoAlias">Alias destino (opc.)</label><input id="destinoAlias" type="text" value="Terminal" /></div>
               </div>
 
               <div class="btn-row">
@@ -283,28 +322,28 @@
 
           <section class="panel">
             <div class="panel-head">
-              <h2>2. Consultar, Paginar (DS-04) & Redis</h2>
+              <h2>2. Consultar, Paginar (DS-04) y Redis</h2>
               <span id="paginationInfo" class="pill pill-muted">sin listar</span>
             </div>
 
             <div class="grid-3">
-              <label class="field"><span>clienteId</span><input id="listClienteId" type="text" value="11111111-1111-4111-8111-111111111111" /></label>
-              <label class="field"><span>page</span><input id="listPage" type="number" min="1" value="1" /></label>
-              <label class="field"><span>size (1..100)</span><input id="listSize" type="number" min="1" max="100" value="5" /></label>
+              <div class="field"><label for="listClienteId">clienteId</label><input id="listClienteId" type="text" autocapitalize="none" spellcheck="false" value="11111111-1111-4111-8111-111111111111" /></div>
+              <div class="field"><label for="listPage">page</label><input id="listPage" type="number" min="1" value="1" /></div>
+              <div class="field"><label for="listSize">size (1..100)</label><input id="listSize" type="number" min="1" max="100" value="5" /></div>
             </div>
             <div class="btn-row">
               <button id="btnList" class="btn btn-primary btn-sm" type="button">GET /reservas</button>
-              <button id="btnPrevPage" class="btn btn-ghost btn-xs" type="button">← Ant</button>
-              <button id="btnNextPage" class="btn btn-ghost btn-xs" type="button">Sig →</button>
+              <button id="btnPrevPage" class="btn btn-ghost btn-xs" type="button">Anterior</button>
+              <button id="btnNextPage" class="btn btn-ghost btn-xs" type="button">Siguiente</button>
             </div>
 
             <div class="divider"></div>
 
             <div class="inline-action">
-              <label class="field inline-grow">
-                <span>Consultar por ID (probá "hola123" para 400)</span>
-                <input id="lookupId" type="text" placeholder="UUID de reserva" />
-              </label>
+              <div class="field inline-grow">
+                <label for="lookupId">Consultar por ID (UUID)</label>
+                <input id="lookupId" type="text" autocapitalize="none" spellcheck="false" placeholder="UUID de reserva" />
+              </div>
               <button id="btnGetById" class="btn btn-ghost btn-sm" type="button">GET /:id</button>
             </div>
 
@@ -316,7 +355,7 @@
         <div class="tech-col">
           <section class="panel">
             <div class="panel-head">
-              <h2>3. Ciclo de Vida, Concurrencia (RNF-08) & M5</h2>
+              <h2>3. Ciclo de Vida, Concurrencia (RNF-08) y M5</h2>
               <code id="selectedIdBadge">Ninguna seleccionada</code>
             </div>
 
@@ -327,23 +366,23 @@
             <div class="tabs">
               <button type="button" class="tab active" data-tab="tabPatch">PATCH</button>
               <button type="button" class="tab" data-tab="tabCancel">Cancelar</button>
-              <button type="button" class="tab" data-tab="tabActivate">Activar & Webhook M5</button>
+              <button type="button" class="tab" data-tab="tabActivate">Activar y Webhook M5</button>
               <button type="button" class="tab" data-tab="tabHistory">Historial</button>
             </div>
 
             <div id="tabPatch" class="tab-panel active">
               <div class="grid-2">
-                <label class="field">
-                  <span>tipoVehiculo</span>
+                <div class="field">
+                  <label for="patchTipoVehiculo">tipoVehiculo</label>
                   <select id="patchTipoVehiculo">
                     <option value="">-- sin cambio --</option>
                     <option value="AUTO">AUTO</option>
                     <option value="MOTO">MOTO</option>
                   </select>
-                </label>
-                <label class="field"><span>zonaHoraria</span><input id="patchZonaHoraria" type="text" placeholder="America/Argentina/Cordoba" /></label>
+                </div>
+                <div class="field"><label for="patchZonaHoraria">zonaHoraria</label><input id="patchZonaHoraria" type="text" autocapitalize="none" spellcheck="false" placeholder="America/Argentina/Cordoba" /></div>
               </div>
-              <label class="field"><span>fechaHora ISO 8601</span><input id="patchFechaHora" type="text" placeholder="2026-12-01T18:00:00.000Z" /></label>
+              <div class="field"><label for="patchFechaHora">fechaHora ISO 8601</label><input id="patchFechaHora" type="text" autocapitalize="none" spellcheck="false" placeholder="2026-12-01T18:00:00.000Z" /></div>
               <div class="btn-row">
                 <button id="btnPatch" class="btn btn-primary btn-sm" type="button">PATCH /reservas/:id</button>
                 <button id="btnPatchEmpty" class="btn btn-ghost btn-xs" type="button">Probar PATCH {} (400)</button>
@@ -351,28 +390,28 @@
             </div>
 
             <div id="tabCancel" class="tab-panel">
-              <label class="field"><span>Motivo de cancelación (mín. 3 chars)</span><input id="cancelMotivo" type="text" value="Cambio de planes en prueba manual" /></label>
+              <div class="field"><label for="cancelMotivo">Motivo de cancelación (mín. 3 caracteres)</label><input id="cancelMotivo" type="text" value="Cambio de planes en prueba manual" /></div>
               <div class="btn-row">
                 <button id="btnCancel" class="btn btn-danger btn-sm" type="button">POST /cancelar</button>
-                <button id="btnCancelParallel" class="btn btn-warn btn-sm" type="button">⚡ 2x Cancelar en paralelo</button>
+                <button id="btnCancelParallel" class="btn btn-warn btn-sm" type="button">2x Cancelar en paralelo</button>
               </div>
             </div>
 
             <div id="tabActivate" class="tab-panel">
               <div class="btn-row">
                 <button id="btnActivate" class="btn btn-primary btn-sm" type="button">POST /activar (M5 real)</button>
-                <button id="btnActivateParallel" class="btn btn-warn btn-sm" type="button">⚡ 2x Activar en paralelo</button>
+                <button id="btnActivateParallel" class="btn btn-warn btn-sm" type="button">2x Activar en paralelo</button>
               </div>
               <div class="divider"></div>
               <div class="grid-2">
-                <label class="field">
-                  <span>Webhook M5 resultado</span>
+                <div class="field">
+                  <label for="webhookResultado">Webhook M5 resultado</label>
                   <select id="webhookResultado">
-                    <option value="CONFIRMADA">CONFIRMADA (→ ACTIVADA)</option>
-                    <option value="VENCIDA">VENCIDA (→ VENCIDA)</option>
+                    <option value="CONFIRMADA">CONFIRMADA (a ACTIVADA)</option>
+                    <option value="VENCIDA">VENCIDA (a VENCIDA)</option>
                   </select>
-                </label>
-                <label class="field"><span>solicitud_id</span><input id="webhookSolicitudId" type="text" value="sol-m5-manual-001" /></label>
+                </div>
+                <div class="field"><label for="webhookSolicitudId">solicitud_id</label><input id="webhookSolicitudId" type="text" autocapitalize="none" spellcheck="false" value="sol-m5-manual-001" /></div>
               </div>
               <div class="btn-row">
                 <button id="btnWebhook" class="btn btn-ghost btn-sm" type="button">POST /despacho (solicitud-be / SERVICIO)</button>
@@ -390,9 +429,9 @@
           <!-- INSPECTOR HTTP EN VIVO -->
           <section class="panel">
             <div class="panel-head">
-              <h2>4. Inspector HTTP & Headers</h2>
+              <h2>4. Inspector HTTP y Headers</h2>
               <div class="btn-row-tight">
-                <button id="btnToggleLogOrder" class="btn btn-ghost btn-xs" type="button" title="Cambiar orden de la terminal">⬇ Nuevos abajo</button>
+                <button id="btnToggleLogOrder" class="btn btn-ghost btn-xs" type="button">Nuevos abajo</button>
                 <button id="btnClearLog" class="btn btn-ghost btn-xs" type="button">Limpiar</button>
               </div>
             </div>
@@ -400,7 +439,7 @@
           </section>
         </div>
       </div>
-    </main>
+    </div>
   </div>
 
   <!-- ====================================================================== -->
@@ -410,41 +449,43 @@
     <div class="modal-card">
       <div class="modal-head">
         <h3 id="modalSessionTitle">Sesión de usuario (JWT / Keycloak)</h3>
-        <button class="icon-btn" type="button" data-close-modal="modalSession" aria-label="Cerrar">✕</button>
+        <button class="icon-btn" type="button" data-close-modal="modalSession" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="jwt-summary-box">
-          <div><span>Estado:</span> <strong id="jwtState">Sin token</strong></div>
-          <div><span>Usuario (sub):</span> <code id="jwtSub">-</code></div>
-          <div><span>Roles:</span> <code id="jwtRoles">-</code></div>
-          <div><span>Expira:</span> <code id="jwtExp">-</code></div>
+          <div><span>Estado</span><strong id="jwtState">Sin token</strong></div>
+          <div><span>Usuario (sub)</span><code id="jwtSub">-</code></div>
+          <div><span>Roles</span><code id="jwtRoles">-</code></div>
+          <div><span>Expira</span><code id="jwtExp">-</code></div>
         </div>
 
         <div class="oidc-box">
-          <button id="btnKeycloakLogin" class="btn btn-primary full-width" type="button">🔐 Iniciar sesión con Keycloak (M1)</button>
+          <button id="btnKeycloakLogin" class="btn btn-primary full-width" type="button">Iniciar sesión con Keycloak (M1)</button>
           <p id="oidcConfigHint" class="subtitle">Cargando configuración OIDC...</p>
         </div>
 
         <div class="divider"></div>
 
-        <label class="field">
-          <span>Pegá tu token JWT (Bearer)</span>
-          <textarea id="jwtToken" rows="3" placeholder="eyJhbGciOiJSUzI1NiIs..."></textarea>
-        </label>
+        <div class="field">
+          <label for="jwtToken">Token JWT manual (Bearer)</label>
+          <textarea id="jwtToken" rows="3" autocapitalize="none" spellcheck="false" placeholder="eyJhbGciOiJSUzI1NiIs..."></textarea>
+        </div>
 
         <div class="btn-row">
           <button id="btnApplyToken" class="btn btn-primary btn-sm" type="button">Usar este token</button>
-          <button id="btnPasteToken" class="btn btn-ghost btn-sm" type="button">📋 Pegar del portapapeles</button>
+          <button id="btnPasteToken" class="btn btn-ghost btn-sm" type="button">Pegar portapapeles</button>
           <button id="btnClearToken" class="btn btn-danger-outline btn-sm" type="button">Cerrar sesión</button>
         </div>
 
         <details class="coords-details">
           <summary>Generar token local con jwks-mock (puerto 8080) y X-Request-Id</summary>
           <div class="grid-2 compact-grid">
-            <label class="field"><span>JWKS Mock URL</span><input id="jwksMockUrl" type="text" value="http://localhost:8080" /></label>
-            <label class="field"><span>sub (UUID cliente/actor)</span><input id="mockSub" type="text" value="11111111-1111-4111-8111-111111111111" /></label>
-            <label class="field">
-              <span>Rol</span>
+            <div class="field"><label for="jwksMockUrl">JWKS Mock URL</label><input id="jwksMockUrl" type="text" autocapitalize="none" spellcheck="false" value="http://localhost:8080" /></div>
+            <div class="field"><label for="mockSub">sub (UUID cliente/actor)</label><input id="mockSub" type="text" autocapitalize="none" spellcheck="false" value="11111111-1111-4111-8111-111111111111" /></div>
+            <div class="field">
+              <label for="mockRolePreset">Rol</label>
               <select id="mockRolePreset">
                 <option value="CLIENTE">CLIENTE</option>
                 <option value="OPERADOR">OPERADOR</option>
@@ -453,8 +494,8 @@
                 <option value="solicitud-be">solicitud-be (M5)</option>
                 <option value="tarifas-be">tarifas-be (probar 403)</option>
               </select>
-            </label>
-            <label class="field"><span>X-Request-Id manual (opc.)</span><input id="customRequestId" type="text" placeholder="ej: prueba-01" /></label>
+            </div>
+            <div class="field"><label for="customRequestId">X-Request-Id manual (opc.)</label><input id="customRequestId" type="text" autocapitalize="none" spellcheck="false" placeholder="ej: prueba-01" /></div>
           </div>
           <pre id="curlTokenPreview" class="code-mini"></pre>
           <button id="btnCopyCurlToken" class="btn btn-ghost btn-xs" type="button">Copiar comando curl</button>
@@ -470,24 +511,26 @@
     <div class="modal-card modal-sm">
       <div class="modal-head">
         <h3 id="modalRescheduleTitle">Reprogramar reserva</h3>
-        <button class="icon-btn" type="button" data-close-modal="modalReschedule" aria-label="Cerrar">✕</button>
+        <button class="icon-btn" type="button" data-close-modal="modalReschedule" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <form id="formClientPatch" class="modal-body">
         <input type="hidden" id="mPatchId" />
-        <label class="field">
-          <span>Nueva fecha y hora</span>
+        <div class="field">
+          <label for="mPatchFechaLocal">Nueva fecha y hora</label>
           <input id="mPatchFechaLocal" type="datetime-local" />
-        </label>
-        <label class="field">
-          <span>Tipo de vehículo</span>
+        </div>
+        <div class="field">
+          <label for="mPatchVehiculo">Tipo de vehículo</label>
           <select id="mPatchVehiculo">
             <option value="">Mantener actual</option>
-            <option value="AUTO">🚗 Auto</option>
-            <option value="MOTO">🏍️ Moto</option>
+            <option value="AUTO">Auto</option>
+            <option value="MOTO">Moto</option>
           </select>
-        </label>
-        <label class="field">
-          <span>Zona horaria</span>
+        </div>
+        <div class="field">
+          <label for="mPatchZona">Zona horaria</label>
           <select id="mPatchZona">
             <option value="">Mantener actual</option>
             <option value="America/Argentina/Buenos_Aires">Argentina (Buenos Aires / Chaco)</option>
@@ -495,7 +538,7 @@
             <option value="America/Argentina/Mendoza">Argentina (Mendoza)</option>
             <option value="UTC">UTC</option>
           </select>
-        </label>
+        </div>
         <div class="btn-row end">
           <button class="btn btn-ghost btn-sm" type="button" data-close-modal="modalReschedule">Volver</button>
           <button class="btn btn-primary btn-sm" type="submit">Guardar cambios</button>
@@ -511,22 +554,24 @@
     <div class="modal-card modal-sm">
       <div class="modal-head">
         <h3 id="modalCancelTitle">Cancelar reserva</h3>
-        <button class="icon-btn" type="button" data-close-modal="modalCancel" aria-label="Cerrar">✕</button>
+        <button class="icon-btn" type="button" data-close-modal="modalCancel" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <form id="formClientCancel" class="modal-body">
         <input type="hidden" id="mCancelId" />
         <p id="mCancelWarning" class="warn-box hidden">
-          ⚠️ Faltan menos de 60 minutos para el viaje: esta cancelación puede generar un cargo financiero en M7.
+          Faltan menos de 60 minutos para el viaje: esta cancelación puede generar un cargo financiero en M7.
         </p>
         <div class="chip-row">
           <button type="button" class="reason-chip" data-reason="Cambió mi horario y ya no necesito el viaje">Cambió mi horario</button>
           <button type="button" class="reason-chip" data-reason="Elegí otro medio de transporte">Otro transporte</button>
           <button type="button" class="reason-chip" data-reason="Ingresé mal la dirección o la fecha">Error en los datos</button>
         </div>
-        <label class="field">
-          <span>Motivo de la cancelación</span>
-          <input id="mCancelMotivo" type="text" minlength="3" placeholder="Contanos brevemente el motivo..." required />
-        </label>
+        <div class="field">
+          <label for="mCancelMotivo">Motivo de la cancelación (mín. 3 caracteres)</label>
+          <input id="mCancelMotivo" type="text" minlength="3" placeholder="Indicá brevemente el motivo" required />
+        </div>
         <div class="btn-row end">
           <button class="btn btn-ghost btn-sm" type="button" data-close-modal="modalCancel">Mantener reserva</button>
           <button class="btn btn-danger btn-sm" type="submit">Confirmar cancelación</button>
@@ -542,7 +587,9 @@
     <div class="modal-card">
       <div class="modal-head">
         <h3 id="modalHistoryTitle">Historial del viaje</h3>
-        <button class="icon-btn" type="button" data-close-modal="modalHistory" aria-label="Cerrar">✕</button>
+        <button class="icon-btn" type="button" data-close-modal="modalHistory" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div id="mHistoryTimeline" class="timeline"></div>
