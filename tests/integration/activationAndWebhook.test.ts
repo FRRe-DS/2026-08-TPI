@@ -17,8 +17,8 @@ describe('Activación y Webhook de Despacho hacia M5 (RF-9.9, RF-9.10, RF-9.11)'
 
   let reserva1Id: string;
   let reserva2Id: string;
-  const solicitudConfirmadaId = `sol-m5-${uuidv4().slice(0, 8)}`;
-  const solicitudVencidaId = `sol-m5-${uuidv4().slice(0, 8)}`;
+  let solicitudConfirmadaId: string;
+  let solicitudVencidaId: string;
 
   beforeAll(async () => {
     // Crear reserva 1
@@ -67,6 +67,7 @@ describe('Activación y Webhook de Despacho hacia M5 (RF-9.9, RF-9.10, RF-9.11)'
 
     expect(res.status).toBe(200);
     expect(res.body.solicitudDespachoId).toBeDefined();
+    solicitudConfirmadaId = res.body.solicitudDespachoId;
     expect(res.body.id).toBe(reserva1Id);
     expect(res.body.estado).toBe('CONFIRMADA'); // Continúa CONFIRMADA hasta el resultado de M5
   });
@@ -92,6 +93,20 @@ describe('Activación y Webhook de Despacho hacia M5 (RF-9.9, RF-9.10, RF-9.11)'
       });
 
     expect(res.status).toBe(403);
+  });
+
+  it('Webhook M5: Rechazar callback si solicitud_id no corresponde a la reserva (409 CONFLICTO)', async () => {
+    const res = await request(app)
+      .post(`/reservas/${reserva1Id}/despacho`)
+      .set('Authorization', `Bearer ${tokenServicio}`)
+      .send({
+        solicitud_id: 'sol-m5-otro-id-invalido',
+        resultado: 'CONFIRMADA',
+        fecha: new Date().toISOString()
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.codigo).toBe('CONFLICTO');
   });
 
   it('Webhook M5: Confirmar asignación transiciona reserva a ACTIVADA (200)', async () => {
@@ -130,9 +145,10 @@ describe('Activación y Webhook de Despacho hacia M5 (RF-9.9, RF-9.10, RF-9.11)'
 
   it('Webhook M5: Resultado VENCIDA transiciona reserva a VENCIDA con roles de Keycloak reservas-be y solicitud-be (200)', async () => {
     // Activar reserva 2 usando rol oficial reservas-be
-    await request(app)
+    const act2 = await request(app)
       .post(`/reservas/${reserva2Id}/activar`)
       .set('Authorization', `Bearer ${tokenReservasBe}`);
+    solicitudVencidaId = act2.body.solicitudDespachoId;
 
     // Callback de no conductor disponible (VENCIDA) usando rol oficial solicitud-be
     const res = await request(app)

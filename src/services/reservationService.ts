@@ -12,6 +12,7 @@ import {
   ReservaDTO,
   HistorialEventoDTO,
   Direccion,
+  UbicacionEntrada,
   RolActorHistorial
 } from '../types/reservation';
 import { JwtUserPayload } from '../types/auth';
@@ -123,9 +124,22 @@ export class ReservationService {
       };
     }
 
-    // 3. Validaciones de negocio locales: origen != destino y Ventana de Anticipación (RF-9.1 / RF-9.2)
-    validarOrigenDestinoDistintos(data.origen, data.destino);
+    // 3. Validaciones rápidas previas (texto idéntico y Ventana de Anticipación) y resolución de ubicaciones
+    if (typeof data.origen === 'string' && typeof data.destino === 'string') {
+      if (data.origen.trim().toLowerCase() === data.destino.trim().toLowerCase()) {
+        throw new AppError({
+          status: 400,
+          code: 'ORIGEN_DESTINO_IGUALES',
+          title: 'Origen y destino iguales',
+          detail: 'El origen y el destino de la reserva no pueden ser idénticos.'
+        });
+      }
+    }
     AnticipationValidator.validar(data.fechaHora, data.zonaHoraria);
+
+    const origenResuelto = await this.resolverUbicacion(data.origen, requestId);
+    const destinoResuelto = await this.resolverUbicacion(data.destino, requestId);
+    validarOrigenDestinoDistintos(origenResuelto, destinoResuelto);
 
     // 4. Validación de Cuenta de Cliente en M2 (RF-9.3)
     const estadoCuenta = await M2Client.verificarEstadoCuenta(data.clienteId, requestId);
@@ -140,8 +154,8 @@ export class ReservationService {
     // 5. Validación de Ubicaciones y Cobertura en M4 (RF-9.3 / RF-9.4)
     const estimacionUbicacion = await M4Client.validarYEstimar(
       {
-        origen: { latitud: data.origen.latitud, longitud: data.origen.longitud },
-        destino: { latitud: data.destino.latitud, longitud: data.destino.longitud },
+        origen: { latitud: origenResuelto.latitud, longitud: origenResuelto.longitud },
+        destino: { latitud: destinoResuelto.latitud, longitud: destinoResuelto.longitud },
         tipo_vehiculo: data.tipoVehiculo,
         fecha_hora: data.fechaHora
       },
@@ -198,8 +212,8 @@ export class ReservationService {
       const reservaCreada = await ReservationRepository.crear({
         claveIdempotencia: data.claveIdempotencia,
         clienteId: data.clienteId,
-        origen: data.origen,
-        destino: data.destino,
+        origen: origenResuelto,
+        destino: destinoResuelto,
         tipoVehiculo: data.tipoVehiculo,
         fechaHora: data.fechaHora,
         zonaHoraria: data.zonaHoraria,
@@ -220,8 +234,8 @@ export class ReservationService {
         actor: user.sub,
         detalles: {
           rolActor,
-          origen: data.origen.direccion,
-          destino: data.destino.direccion,
+          origen: origenResuelto.direccion,
+          destino: destinoResuelto.direccion,
           distanciaKm: estimacionUbicacion.distancia_km,
           tiempoEstimadoMin: estimacionUbicacion.tiempo_estimado_min,
           tarifaEstimada: estimacionTarifa.tarifa_estimada
@@ -419,8 +433,12 @@ export class ReservationService {
         nuevaFechaHora = data.fechaHora;
       }
 
-      const nuevoOrigen = data.origen || reserva.origen;
-      const nuevoDestino = data.destino || reserva.destino;
+      const nuevoOrigen = data.origen
+        ? await this.resolverUbicacion(data.origen, requestId)
+        : reserva.origen;
+      const nuevoDestino = data.destino
+        ? await this.resolverUbicacion(data.destino, requestId)
+        : reserva.destino;
       const nuevoTipoVehiculo = data.tipoVehiculo || reserva.tipoVehiculo;
 
       validarOrigenDestinoDistintos(nuevoOrigen, nuevoDestino);
@@ -728,6 +746,24 @@ export class ReservationService {
     return HistoryRepository.listarPorReserva(id);
   }
 
+  private static async resolverUbicacion(ubicacion: UbicacionEntrada, requestId?: string): Promise<Direccion> {
+    if (typeof ubicacion === 'string') {
+      return M4Client.geocodificar(ubicacion, requestId);
+    }
+    return ubicacion;
+  }
+
+  private static coincideUbicacion(guardada: Direccion, entrada: UbicacionEntrada): boolean {
+    if (typeof entrada === 'string') {
+      return guardada.direccion.trim().toLowerCase() === entrada.trim().toLowerCase();
+    }
+    return (
+      Math.abs(guardada.latitud - entrada.latitud) < 0.0001 &&
+      Math.abs(guardada.longitud - entrada.longitud) < 0.0001 &&
+      guardada.direccion.trim() === entrada.direccion.trim()
+    );
+  }
+
   /**
    * RNF-09: Validar que una clave de idempotencia repetida coincida exactamente en sus datos
    */
@@ -736,14 +772,8 @@ export class ReservationService {
     const coincideVehiculo = reserva.tipoVehiculo === data.tipoVehiculo;
     const coincideFecha = new Date(reserva.fechaHora).getTime() === new Date(data.fechaHora).getTime();
     const coincideZona = reserva.zonaHoraria === data.zonaHoraria;
-    const coincideOrigen =
-      Math.abs(reserva.origen.latitud - data.origen.latitud) < 0.0001 &&
-      Math.abs(reserva.origen.longitud - data.origen.longitud) < 0.0001 &&
-      reserva.origen.direccion.trim() === data.origen.direccion.trim();
-    const coincideDestino =
-      Math.abs(reserva.destino.latitud - data.destino.latitud) < 0.0001 &&
-      Math.abs(reserva.destino.longitud - data.destino.longitud) < 0.0001 &&
-      reserva.destino.direccion.trim() === data.destino.direccion.trim();
+    const coincideOrigen = this.coincideUbicacion(reserva.origen, data.origen);
+    const coincideDestino = this.coincideUbicacion(reserva.destino, data.destino);
 
     if (
       !coincideCliente ||

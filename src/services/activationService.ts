@@ -181,6 +181,19 @@ export class ActivationService {
         });
       }
 
+      if (
+        reserva.solicitudDespachoId &&
+        payload.solicitud_id &&
+        reserva.solicitudDespachoId !== payload.solicitud_id
+      ) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICTO',
+          title: 'Solicitud de despacho no coincide',
+          detail: 'El solicitud_id no corresponde a esta reserva'
+        });
+      }
+
       // Idempotencia estricta: "Si el mismo aviso llega dos veces, respondemos 200 sin volver a procesarlo."
       if (
         (payload.resultado === 'CONFIRMADA' && reserva.estado === 'ACTIVADA') ||

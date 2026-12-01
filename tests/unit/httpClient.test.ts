@@ -114,8 +114,8 @@ describe('HttpClient - Circuit Breaker (opossum)', () => {
     // 5 respuestas 404 consecutivas (supera volumeThreshold = 3)
     for (let i = 0; i < 5; i++) {
       await expect(M2Client.verificarEstadoCuenta(`inexistente-${i}`)).rejects.toMatchObject({
-        status: 404,
-        title: 'Cliente no encontrado'
+        status: 422,
+        title: 'Cliente inexistente'
       });
     }
 

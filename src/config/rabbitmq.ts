@@ -95,6 +95,7 @@ export class RabbitMQManager {
       return this.channel.publish(config.rabbitmq.exchange, routingKey, content, {
         persistent: true,
         contentType: 'application/json',
+        appId: 'M9',
         timestamp: Date.now()
       });
     } catch {

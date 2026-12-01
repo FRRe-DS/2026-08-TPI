@@ -34,22 +34,42 @@ describe('M2Client - Pruebas de Fallback y Manejo de Errores (Corregido)', () =>
       }
     });
 
-    it('debe lanzar AppError 404 ("Cliente no encontrado") cuando M2 responde con status 404', async () => {
+    it('debe lanzar AppError 422 ("Cliente inexistente") cuando M2 responde con status 404 o 400', async () => {
       const error404 = new Error('HTTP 404');
       (error404 as { status?: number }).status = 404;
       jest.spyOn(HttpClient, 'request').mockRejectedValue(error404);
 
       try {
         await M2Client.verificarEstadoCuenta('cliente-inexistente');
-        fail('Se esperaba que M2Client lanzara un AppError 404');
+        fail('Se esperaba que M2Client lanzara un AppError 422');
       } catch (err: unknown) {
         expect(err).toBeInstanceOf(AppError);
         const appError = err as AppError;
 
-        expect(appError.status).toBe(404);
-        expect(appError.title).toBe('Cliente no encontrado');
-        expect(appError.detail).toContain('no está registrado en M2');
+        expect(appError.status).toBe(422);
+        expect(appError.code).toBe('REGLA_INCUMPLIDA');
+        expect(appError.title).toBe('Cliente inexistente');
+        expect(appError.detail).toContain('CLIENTE_INEXISTENTE');
       }
+
+      const error400 = new Error('HTTP 400');
+      (error400 as { status?: number }).status = 400;
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(error400);
+
+      await expect(M2Client.verificarEstadoCuenta('id-invalido')).rejects.toMatchObject({
+        status: 422,
+        code: 'REGLA_INCUMPLIDA'
+      });
+    });
+
+    it('debe lanzar AppError 503 cuando M2 responde con HTTP 401/403', async () => {
+      const error401 = new Error('HTTP 401');
+      (error401 as { status?: number }).status = 401;
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(error401);
+
+      await expect(M2Client.verificarEstadoCuenta('cliente-01')).rejects.toMatchObject({
+        status: 503
+      });
     });
 
     it('debe retornar la respuesta exitosa de M2 cuando el servicio responde correctamente', async () => {

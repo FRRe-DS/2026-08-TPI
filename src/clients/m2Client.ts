@@ -25,11 +25,12 @@ export class M2Client {
       return response;
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
-      if (status === 404) {
+      if (status === 404 || status === 400) {
         throw new AppError({
-          status: 404,
-          title: 'Cliente no encontrado',
-          detail: `El cliente con ID ${clienteId} no está registrado en M2.`
+          status: 422,
+          code: 'REGLA_INCUMPLIDA',
+          title: 'Cliente inexistente',
+          detail: `El cliente con ID ${clienteId} no está registrado en M2 (CLIENTE_INEXISTENTE).`
         });
       }
 

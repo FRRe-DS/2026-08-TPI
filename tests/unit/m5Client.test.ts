@@ -46,6 +46,46 @@ describe('M5Client - Pruebas de Fallback y Manejo de Errores (Corregido)', () =>
       }
     });
 
+    it('debe mapear HTTP 409 de M5 a AppError 409 CONFLICTO', async () => {
+      const err409 = Object.assign(new Error('HTTP 409'), { status: 409 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(err409);
+
+      await expect(M5Client.activarSolicitud(validPayload, 'idempotency-key-123')).rejects.toMatchObject({
+        status: 409,
+        code: 'CONFLICTO'
+      });
+    });
+
+    it('debe mapear HTTP 422 de M5 a AppError 422 REGLA_INCUMPLIDA', async () => {
+      const err422 = Object.assign(new Error('Cliente inhabilitado'), { status: 422 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(err422);
+
+      await expect(M5Client.activarSolicitud(validPayload, 'idempotency-key-123')).rejects.toMatchObject({
+        status: 422,
+        code: 'REGLA_INCUMPLIDA'
+      });
+    });
+
+    it('debe mapear HTTP 400 de M5 a AppError 400 DATOS_INVALIDOS', async () => {
+      const err400 = Object.assign(new Error('Datos inválidos'), { status: 400 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(err400);
+
+      await expect(M5Client.activarSolicitud(validPayload, 'idempotency-key-123')).rejects.toMatchObject({
+        status: 400,
+        code: 'DATOS_INVALIDOS'
+      });
+    });
+
+    it('debe tratar HTTP 401/403/404 de M5 como 503 SERVICIO_NO_DISPONIBLE para permitir reintento', async () => {
+      const err401 = Object.assign(new Error('Token rechazado'), { status: 401 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(err401);
+
+      await expect(M5Client.activarSolicitud(validPayload, 'idempotency-key-123')).rejects.toMatchObject({
+        status: 503,
+        code: 'SERVICIO_NO_DISPONIBLE'
+      });
+    });
+
     it('debe enviar POST /solicitudes/desde-reserva con payload plano del contrato real de M5-G4', async () => {
       const mockRealResponse = {
         reserva_id: validPayload.reserva_id,

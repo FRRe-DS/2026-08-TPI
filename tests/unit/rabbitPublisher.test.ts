@@ -153,7 +153,7 @@ describe('RabbitMQ Event Publisher (RNF-10 / RF-8.8 / RNF-09)', () => {
       config.rabbitmq.exchange,
       'reserva.confirmada',
       expect.any(Buffer),
-      expect.objectContaining({ persistent: true, contentType: 'application/json' })
+      expect.objectContaining({ persistent: true, contentType: 'application/json', appId: 'M9' })
     );
 
     await manager.close();

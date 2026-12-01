@@ -58,15 +58,33 @@ export class M5Client {
       return { solicitud_id: response.solicitud_id };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
-      if (status && status >= 400 && status < 500) {
+      if (status === 409) {
         throw new AppError({
-          status,
+          status: 409,
+          code: 'CONFLICTO',
+          title: 'Conflicto de despacho en M5',
+          detail: 'M5 ya tiene una solicitud para esta reserva con otros datos'
+        });
+      }
+      if (status === 422) {
+        throw new AppError({
+          status: 422,
+          code: 'REGLA_INCUMPLIDA',
           title: 'Solicitud rechazada por M5',
-          detail: `El Módulo de Despacho (M5) rechazó la solicitud: ${(err as Error).message}`
+          detail: `M5 rechazó la activación: ${(err as Error).message}`
+        });
+      }
+      if (status === 400) {
+        throw new AppError({
+          status: 400,
+          code: 'DATOS_INVALIDOS',
+          title: 'Solicitud rechazada por M5',
+          detail: `M5 rechazó los datos de la solicitud de despacho: ${(err as Error).message}`
         });
       }
       throw new AppError({
         status: 503,
+        code: 'SERVICIO_NO_DISPONIBLE',
         title: 'Dependencia no disponible',
         detail: `El Módulo de Despacho (M5) no respondió: ${(err as Error).message}`
       });

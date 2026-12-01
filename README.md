@@ -18,7 +18,7 @@ flowchart LR
     API -->|JWKS RS256 / OAuth2 M2M| KC
     API -->|SQL + UPDATE Condicional + SSL| PG["PostgreSQL 16"]
     API -->|Caché TTL + Locks NX| RD["Redis 7"]
-    API -->|Topic Exchange: reservas.events| RMQ["RabbitMQ 3"]
+    API -->|Topic Exchange: movilidad.eventos| RMQ["RabbitMQ 3"]
     RMQ -->|Consumo Asíncrono| M8["M8 Notificaciones"]
     API -->|Circuit Breaker + Backoff| EXT["M2 / M4 / M5 / M7 / M8 HTTP"]
 ```
@@ -30,7 +30,7 @@ flowchart LR
 - **Runtime y Lenguaje (`RNF-01` / `RNF-02`):** Node.js 24 (LTS), TypeScript 5, Express.js en arquitectura por capas (`routes`, `controllers`, `services`, `repositories`, `clients`, `middlewares`, `config`).
 - **Persistencia Propia y Portabilidad Cloud (`RNF-05` / `RNF-18`):** PostgreSQL 16 (`sql/01_init_schema.sql`) con tablas `reservas`, `historial_reservas` y `registro_idempotencia`, `UPDATE` atómicos condicionales y soporte `DB_SSL=true` para bases gestionadas (Supabase / Neon / Render).
 - **Caché y Bloqueos Distribuidos (`RNF-08` / `RNF-11`):** Redis (`ioredis`) para cacheo de cotizaciones M7 (TTL 10 min), lecturas por ID (TTL 60s con invalidación automática) y locks distribuidos atómicos (`SET NX EX` + Lua `releaseLock`) para prevenir race conditions y doble cobro.
-- **Mensajería Asíncrona (`RNF-10` / `RF-8.8` / `RF-9.8`):** RabbitMQ (`amqplib`) con reconexión automática en `/health` y eventos persistentes con `evento_id` UUID al exchange topic `reservas.events` (`reserva.creada`, `reserva.confirmada`, `reserva.modificada`, `reserva.recordatorio`, `reserva.cancelada`, `reserva.activada`, `reserva.vencida`).
+- **Mensajería Asíncrona (`RNF-10` / `RF-8.8` / `RF-9.8`):** RabbitMQ (`amqplib`) con reconexión automática en `/health` y eventos persistentes con `evento_id` UUID y `appId: "M9"` al exchange topic `movilidad.eventos` (`reserva.creada`, `reserva.confirmada`, `reserva.modificada`, `reserva.recordatorio`, `reserva.cancelada`, `reserva.activada`, `reserva.vencida`).
 - **Scheduler Automático (`RF-9.8` / `RF-9.9` / `RF-9.11`):**
   1. Expira automáticamente reservas vencidas sin despacho (`RF-9.11`).
   2. Emite recordatorios previos una sola vez hacia M8 (`RF-9.8`).
@@ -55,7 +55,7 @@ flowchart LR
 | **M4 (Ubicación)** | `GET /api/v1/rutas/estimacion` | Obtiene `distancia_estimada_km` y `eta_minutos` por query params. |
 | **M5 (Despacho)** | `POST /solicitudes/desde-reserva` | Envía activación idempotente y recibe callback en `POST /reservas/:id/despacho`. |
 | **M7 (Tarifas)** | `POST /api/v1/tarifas/estimaciones`<br>`POST /api/v1/cargos-cancelacion` | Cotiza con `tipo_vehiculo` (`auto`/`moto`) y registra cargo tardío tolerando `409`/`422`. |
-| **M8 (Notificaciones)** | RabbitMQ `reservas.events` + `POST /api/v1/eventos` | Publica eventos en formato `EventoEntrada` camelCase. |
+| **M8 (Notificaciones)** | RabbitMQ `movilidad.eventos` + `POST /api/v1/eventos` | Publica eventos en formato `EventoEntrada` camelCase (`appId: 'M9'`). |
 
 ---
 

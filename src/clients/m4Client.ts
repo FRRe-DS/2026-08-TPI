@@ -1,7 +1,7 @@
 import { config } from '../config/env';
 import { HttpClient } from './httpClient';
 import { AppError } from '../types/problem';
-import { TipoVehiculo } from '../types/reservation';
+import { Direccion, TipoVehiculo } from '../types/reservation';
 
 export interface M4ValidarEstimarRequest {
   origen: { latitud: number; longitud: number };
@@ -31,7 +31,91 @@ export interface M4RutaEstimacionResponse {
   tiempo_estimado_min?: number;
 }
 
+export interface M4GeocodificacionResponse {
+  coincidencias?: Array<{ latitud: number; longitud: number }>;
+}
+
 export class M4Client {
+  public static async geocodificar(direccion: string, requestId?: string): Promise<Direccion> {
+    const dirTrim = direccion.trim();
+    if (config.services.useExternalMocks) {
+      return this.mockGeocodificar(dirTrim);
+    }
+
+    const url = `${config.services.m4UbicacionUrl}/api/v1/geocodificaciones`;
+    try {
+      const response = await HttpClient.request<M4GeocodificacionResponse>(url, {
+        method: 'POST',
+        body: {
+          direccion: dirTrim,
+          localidad: 'Resistencia',
+          pais: 'AR'
+        },
+        requestId,
+        retries: 2
+      });
+
+      if (!Array.isArray(response?.coincidencias)) {
+        throw new AppError({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+          title: 'Dependencia no disponible',
+          detail: 'M4 devolvió una geocodificación inválida'
+        });
+      }
+
+      if (response.coincidencias.length === 0) {
+        throw new AppError({
+          status: 422,
+          code: 'REGLA_INCUMPLIDA',
+          title: 'Fuera de cobertura',
+          detail: 'La dirección está fuera de la zona de cobertura (FUERA_DE_COBERTURA).'
+        });
+      }
+
+      const primera = response.coincidencias[0];
+      if (
+        !primera ||
+        !Number.isFinite(primera.latitud) ||
+        Math.abs(primera.latitud) > 90 ||
+        !Number.isFinite(primera.longitud) ||
+        Math.abs(primera.longitud) > 180
+      ) {
+        throw new AppError({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+          title: 'Dependencia no disponible',
+          detail: 'M4 devolvió coordenadas inválidas'
+        });
+      }
+
+      return {
+        direccion: dirTrim,
+        latitud: primera.latitud,
+        longitud: primera.longitud
+      };
+    } catch (err: unknown) {
+      if (err instanceof AppError) {
+        throw err;
+      }
+      const status = (err as { status?: number }).status;
+      if (status && [400, 422, 429].includes(status)) {
+        throw new AppError({
+          status,
+          code: 'SOLICITUD_RECHAZADA_POR_M4',
+          title: 'Solicitud rechazada por M4',
+          detail: `El Módulo de Ubicación (M4) rechazó la geocodificación: ${(err as Error).message}`
+        });
+      }
+      throw new AppError({
+        status: 503,
+        code: 'SERVICIO_NO_DISPONIBLE',
+        title: 'Dependencia no disponible',
+        detail: `El Módulo de Ubicación (M4) no respondió: ${(err as Error).message}`
+      });
+    }
+  }
+
   public static async validarYEstimar(
     data: M4ValidarEstimarRequest,
     requestId?: string
@@ -66,19 +150,43 @@ export class M4Client {
       };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
-      if (status && status >= 400 && status < 500) {
+      if (status && [400, 422, 429].includes(status)) {
         throw new AppError({
           status,
+          code: 'SOLICITUD_RECHAZADA_POR_M4',
           title: 'Solicitud rechazada por M4',
           detail: `El Módulo de Ubicación (M4) rechazó la solicitud: ${(err as Error).message}`
         });
       }
       throw new AppError({
         status: 503,
+        code: 'SERVICIO_NO_DISPONIBLE',
         title: 'Dependencia no disponible',
         detail: `El Módulo de Ubicación (M4) no respondió: ${(err as Error).message}`
       });
     }
+  }
+
+  private static mockGeocodificar(direccion: string): Direccion {
+    const lower = direccion.toLowerCase();
+    if (lower.includes('fuera de cobertura')) {
+      throw new AppError({
+        status: 422,
+        code: 'REGLA_INCUMPLIDA',
+        title: 'Fuera de cobertura',
+        detail: 'La dirección está fuera de la zona de cobertura (FUERA_DE_COBERTURA).'
+      });
+    }
+    if (lower.includes('utn') || lower.includes('french')) {
+      return { direccion, latitud: -27.4514, longitud: -58.9867 };
+    }
+    if (lower.includes('aeropuerto')) {
+      return { direccion, latitud: -27.45, longitud: -59.0561 };
+    }
+    if (lower.includes('terminal')) {
+      return { direccion, latitud: -27.4606, longitud: -58.9839 };
+    }
+    return { direccion, latitud: -27.4525, longitud: -58.985 };
   }
 
   private static mockValidarYEstimar(data: M4ValidarEstimarRequest): M4ValidarEstimarResponse {

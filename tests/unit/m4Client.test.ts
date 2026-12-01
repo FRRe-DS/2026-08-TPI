@@ -67,6 +67,46 @@ describe('M4Client - Pruebas de Fallback y Manejo de Errores', () => {
         expect.objectContaining({ method: 'GET' })
       );
     });
+
+    it('geocodificar debe resolver POST /api/v1/geocodificaciones en M4', async () => {
+      const requestSpy = jest
+        .spyOn(HttpClient, 'request')
+        .mockResolvedValue({ coincidencias: [{ latitud: -27.4514, longitud: -58.9867 }] });
+
+      const dir = await M4Client.geocodificar('French 414, Resistencia', 'req-geo-1');
+      expect(dir).toEqual({
+        direccion: 'French 414, Resistencia',
+        latitud: -27.4514,
+        longitud: -58.9867
+      });
+      expect(requestSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/geocodificaciones'),
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
+
+    it('geocodificar debe lanzar 422 si M4 devuelve coincidencias vacías', async () => {
+      jest.spyOn(HttpClient, 'request').mockResolvedValue({ coincidencias: [] });
+
+      await expect(M4Client.geocodificar('Calle Falsa 123')).rejects.toMatchObject({
+        status: 422,
+        code: 'REGLA_INCUMPLIDA'
+      });
+    });
+
+    it('geocodificar debe mapear 422 de M4 a SOLICITUD_RECHAZADA_POR_M4 y 401 a 503', async () => {
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(Object.assign(new Error('HTTP 422'), { status: 422 }));
+      await expect(M4Client.geocodificar('Zona inválida')).rejects.toMatchObject({
+        status: 422,
+        code: 'SOLICITUD_RECHAZADA_POR_M4'
+      });
+
+      jest.spyOn(HttpClient, 'request').mockRejectedValue(Object.assign(new Error('HTTP 401'), { status: 401 }));
+      await expect(M4Client.geocodificar('French 414')).rejects.toMatchObject({
+        status: 503,
+        code: 'SERVICIO_NO_DISPONIBLE'
+      });
+    });
   });
 
   describe('Cuando el mock está en VERDADERO (useExternalMocks = true)', () => {

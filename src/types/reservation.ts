@@ -20,6 +20,8 @@ export interface Direccion {
   indicaciones?: string | null;
 }
 
+export type UbicacionEntrada = Direccion | string;
+
 export interface ReservaEntity {
   id: string;
   clave_idempotencia: string;
@@ -75,16 +77,16 @@ export interface ReservaDTO {
 export interface CrearReservaDTO {
   claveIdempotencia: string;
   clienteId: string;
-  origen: Direccion;
-  destino: Direccion;
+  origen: UbicacionEntrada;
+  destino: UbicacionEntrada;
   tipoVehiculo: TipoVehiculo;
   fechaHora: string;
   zonaHoraria: string;
 }
 
 export interface ModificarReservaDTO {
-  origen?: Direccion;
-  destino?: Direccion;
+  origen?: UbicacionEntrada;
+  destino?: UbicacionEntrada;
   tipoVehiculo?: TipoVehiculo;
   fechaHora?: string;
   zonaHoraria?: string;

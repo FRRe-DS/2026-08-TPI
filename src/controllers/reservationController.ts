@@ -28,6 +28,11 @@ export const DireccionSchema = z.object({
   indicaciones: z.string().nullable().optional()
 });
 
+export const UbicacionEntradaSchema = z.union([
+  DireccionSchema,
+  z.string().trim().min(2, 'La dirección debe tener al menos 2 caracteres')
+]);
+
 const FechaHoraIsoSchema = z
   .string()
   .refine((val) => ISO_DATETIME_TZ_REGEX.test(val) && !isNaN(Date.parse(val)), {
@@ -37,8 +42,8 @@ const FechaHoraIsoSchema = z
 export const CrearReservaSchema = z.object({
   claveIdempotencia: z.string().min(1, 'La clave de idempotencia es obligatoria'),
   clienteId: z.string().min(1, 'El clienteId es obligatorio'),
-  origen: DireccionSchema,
-  destino: DireccionSchema,
+  origen: UbicacionEntradaSchema,
+  destino: UbicacionEntradaSchema,
   tipoVehiculo: z.enum(['AUTO', 'MOTO'], {
     errorMap: () => ({ message: "El tipo de vehículo debe ser 'AUTO' o 'MOTO'" })
   }),
@@ -48,8 +53,8 @@ export const CrearReservaSchema = z.object({
 
 export const ModificarReservaSchema = z
   .object({
-    origen: DireccionSchema.optional(),
-    destino: DireccionSchema.optional(),
+    origen: UbicacionEntradaSchema.optional(),
+    destino: UbicacionEntradaSchema.optional(),
     tipoVehiculo: z.enum(['AUTO', 'MOTO']).optional(),
     fechaHora: FechaHoraIsoSchema.optional(),
     zonaHoraria: z.string().min(1, 'La zona horaria no puede estar vacía').optional()
