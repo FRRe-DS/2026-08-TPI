@@ -15,7 +15,8 @@
     lastAction: null,
     decodedJwt: null,
     userRoles: [],
-    logNewestBottom: true // Terminal natural: nuevos abajo con auto-scroll
+    logNewestBottom: true, // Terminal natural: nuevos abajo con auto-scroll
+    oidcConfig: null
   };
 
   // ==================== HELPERS ====================
@@ -239,6 +240,152 @@
     const roles = encodeURIComponent($('mockRolePreset').value);
     $('curlTokenPreview').textContent =
       `curl -s "${base}/token?sub=${sub}&roles=${roles}" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).token)"`;
+  }
+
+  // ==================== OIDC PKCE S256 (KEYCLOAK M1) ====================
+
+  function base64UrlEncodeBytes(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function generateRandomPkceString(byteLen) {
+    const bytes = new Uint8Array(byteLen || 32);
+    window.crypto.getRandomValues(bytes);
+    return base64UrlEncodeBytes(bytes);
+  }
+
+  async function computePkceChallenge(verifier) {
+    const encoded = new TextEncoder().encode(verifier);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return base64UrlEncodeBytes(new Uint8Array(digest));
+  }
+
+  async function loadPublicOidcConfig() {
+    try {
+      const res = await fetch(`${getApiBase()}/config`);
+      if (!res.ok) return;
+      const cfg = await res.json();
+      state.oidcConfig = cfg;
+      const hint = $('oidcConfigHint');
+      if (hint) {
+        hint.textContent = cfg.keycloakUrl
+          ? `Keycloak: ${cfg.keycloakUrl} · realm "${cfg.keycloakRealm}" · client "${cfg.keycloakFrontClientId}"`
+          : 'Sin KEYCLOAK_PUBLIC_URL configurada; usá pegado manual de JWT.';
+      }
+      if (cfg.keycloakUrl && $('jwksMockUrl') && !$('jwksMockUrl').dataset.edited) {
+        $('jwksMockUrl').value = cfg.keycloakUrl;
+        updateCurlPreview();
+      }
+    } catch {
+      const hint = $('oidcConfigHint');
+      if (hint) hint.textContent = 'No se pudo leer /config; podés usar pegado manual de JWT.';
+    }
+  }
+
+  async function startKeycloakPkceLogin() {
+    const cfg = state.oidcConfig;
+    if (!cfg || !cfg.keycloakUrl || !cfg.keycloakRealm) {
+      setStatus('warn', 'OIDC NO CONFIGURADO', 'Falta configuración de Keycloak en /config. Podés pegar un JWT manual.', false);
+      return;
+    }
+    if (!window.crypto || !window.crypto.subtle) {
+      setStatus('error', 'PKCE NO DISPONIBLE', 'Tu navegador requiere HTTPS o localhost para usar Web Crypto (PKCE S256).', false);
+      return;
+    }
+
+    const verifier = generateRandomPkceString(48);
+    const oauthState = generateRandomPkceString(24);
+    const challenge = await computePkceChallenge(verifier);
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+
+    sessionStorage.setItem('m9_pkce_verifier', verifier);
+    sessionStorage.setItem('m9_pkce_state', oauthState);
+    sessionStorage.setItem('m9_pkce_redirect', redirectUri);
+
+    const authUrl = new URL(
+      `${cfg.keycloakUrl.replace(/\/+$/, '')}/realms/${encodeURIComponent(cfg.keycloakRealm)}/protocol/openid-connect/auth`
+    );
+    authUrl.searchParams.set('client_id', cfg.keycloakFrontClientId || 'm9-front');
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid profile email');
+    authUrl.searchParams.set('code_challenge', challenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', oauthState);
+
+    window.location.assign(authUrl.toString());
+  }
+
+  async function handleKeycloakCallbackIfPresent() {
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get('error');
+    if (oauthError) {
+      const desc = params.get('error_description') || oauthError;
+      window.history.replaceState({}, document.title, window.location.pathname);
+      setStatus('error', 'ERROR DE LOGIN M1', `Keycloak rechazó el ingreso: ${desc}`, false);
+      return false;
+    }
+
+    const code = params.get('code');
+    const returnedState = params.get('state');
+    if (!code || !returnedState) return false;
+
+    const expectedState = sessionStorage.getItem('m9_pkce_state');
+    const verifier = sessionStorage.getItem('m9_pkce_verifier');
+    const redirectUri = sessionStorage.getItem('m9_pkce_redirect') || `${window.location.origin}${window.location.pathname}`;
+    sessionStorage.removeItem('m9_pkce_state');
+    sessionStorage.removeItem('m9_pkce_verifier');
+    sessionStorage.removeItem('m9_pkce_redirect');
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    if (!verifier || expectedState !== returnedState) {
+      setStatus('error', 'SESIÓN INVÁLIDA', 'El parámetro state de Keycloak no coincide. Volvé a iniciar sesión.', false);
+      return false;
+    }
+
+    const cfg = state.oidcConfig;
+    if (!cfg || !cfg.keycloakUrl) {
+      setStatus('error', 'SIN CONFIG OIDC', 'No se pudo obtener la URL de Keycloak para canjear el código.', false);
+      return false;
+    }
+
+    setStatus('loading', 'INICIANDO SESIÓN', 'Intercambiando código PKCE con Keycloak (M1)...', false);
+    const tokenEndpoint = `${cfg.keycloakUrl.replace(/\/+$/, '')}/realms/${encodeURIComponent(cfg.keycloakRealm)}/protocol/openid-connect/token`;
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: cfg.keycloakFrontClientId || 'm9-front',
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier
+    });
+
+    try {
+      const res = await fetch(tokenEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: form.toString()
+      });
+      const data = await res.json();
+      if (!res.ok || !data.access_token) {
+        setStatus('error', 'ERROR DE TOKEN M1', data.error_description || data.error || `HTTP ${res.status}`, false);
+        return false;
+      }
+
+      $('jwtToken').value = data.access_token;
+      if (data.id_token) {
+        sessionStorage.setItem('m9_oidc_id_token', data.id_token);
+      }
+      updateJwtPreview();
+      setStatus('ok', 'SESIÓN INICIADA CON M1', `Conectado como ${$('sessionLabel').textContent}.`, false);
+      return true;
+    } catch (err) {
+      setStatus('error', 'KEYCLOAK NO RESPONDE', `No se pudo contactar a Keycloak: ${err.message || err}`, false);
+      return false;
+    }
   }
 
   // ==================== HTTP CLIENT & CONSOLE ====================
@@ -604,7 +751,9 @@
   function openRescheduleModal(r) {
     $('mPatchId').value = r.id;
     const d = new Date(r.fechaHora);
-    $('mPatchFechaLocal').value = isNaN(d.getTime()) ? '' : toDatetimeLocalValue(d);
+    const formatted = isNaN(d.getTime()) ? '' : toDatetimeLocalValue(d);
+    $('mPatchFechaLocal').value = formatted;
+    $('mPatchFechaLocal').dataset.initialValue = formatted;
     $('mPatchVehiculo').value = '';
     $('mPatchZona').value = '';
     openModal('modalReschedule');
@@ -614,9 +763,18 @@
     e.preventDefault();
     const id = $('mPatchId').value;
     const payload = {};
-    if ($('mPatchFechaLocal').value) payload.fechaHora = datetimeLocalToIso($('mPatchFechaLocal').value);
+    const fechaVal = $('mPatchFechaLocal').value;
+    if (fechaVal && fechaVal !== $('mPatchFechaLocal').dataset.initialValue) {
+      payload.fechaHora = datetimeLocalToIso(fechaVal);
+    }
     if ($('mPatchVehiculo').value) payload.tipoVehiculo = $('mPatchVehiculo').value;
     if ($('mPatchZona').value) payload.zonaHoraria = $('mPatchZona').value;
+
+    if (Object.keys(payload).length === 0) {
+      setStatus('warn', 'SIN CAMBIOS', 'Modificá la fecha, el vehículo o la zona horaria antes de guardar.', false);
+      closeModal('modalReschedule');
+      return;
+    }
 
     closeModal('modalReschedule');
     setStatus('loading', 'REPROGRAMANDO', 'Actualizando tu reserva y recalculando tarifa...', false);
@@ -982,7 +1140,7 @@
 
   // ==================== INIT ====================
 
-  function init() {
+  async function init() {
     $('apiBaseUrl').value = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8089';
     $('createIdempKey').value = generateUuid();
     setOffsetFecha(120);
@@ -995,6 +1153,9 @@
     if (savedToken) $('jwtToken').value = savedToken;
     updateJwtPreview();
     updateCurlPreview();
+
+    await loadPublicOidcConfig();
+    await handleKeycloakCallbackIfPresent();
 
     // Navbar
     $('btnModeClient').addEventListener('click', () => {
@@ -1020,6 +1181,7 @@
     });
 
     // Session modal
+    $('btnKeycloakLogin').addEventListener('click', startKeycloakPkceLogin);
     $('jwtToken').addEventListener('input', updateJwtPreview);
     $('btnApplyToken').addEventListener('click', () => {
       updateJwtPreview();
@@ -1041,16 +1203,32 @@
       }
     });
     $('btnClearToken').addEventListener('click', () => {
+      const idToken = sessionStorage.getItem('m9_oidc_id_token');
+      sessionStorage.removeItem('m9_oidc_id_token');
       $('jwtToken').value = '';
       updateJwtPreview();
       closeModal('modalSession');
       $('clientTripsList').textContent = '';
       $('clientEmptyState').classList.remove('hidden');
       $('clientPager').classList.add('hidden');
+
+      if (idToken && state.oidcConfig && state.oidcConfig.keycloakUrl) {
+        const logoutUrl = new URL(
+          `${state.oidcConfig.keycloakUrl.replace(/\/+$/, '')}/realms/${encodeURIComponent(state.oidcConfig.keycloakRealm)}/protocol/openid-connect/logout`
+        );
+        logoutUrl.searchParams.set('id_token_hint', idToken);
+        logoutUrl.searchParams.set('post_logout_redirect_uri', `${window.location.origin}${window.location.pathname}`);
+        window.location.assign(logoutUrl.toString());
+        return;
+      }
+
       setStatus('warn', 'SESIÓN CERRADA', 'Se eliminó el token JWT. Las operaciones protegidas devolverán 401.', false);
     });
 
-    $('jwksMockUrl').addEventListener('input', updateCurlPreview);
+    $('jwksMockUrl').addEventListener('input', () => {
+      $('jwksMockUrl').dataset.edited = 'true';
+      updateCurlPreview();
+    });
     $('mockSub').addEventListener('input', updateCurlPreview);
     $('mockRolePreset').addEventListener('change', updateCurlPreview);
     $('btnCopyCurlToken').addEventListener('click', async () => {

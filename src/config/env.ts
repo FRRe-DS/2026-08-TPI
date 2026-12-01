@@ -15,13 +15,19 @@ export const config = {
     port: parseInt(process.env.DB_PORT || '5432', 10),
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'm9_reservas'
+    database: process.env.DB_NAME || 'm9_reservas',
+    ssl:
+      process.env.NODE_ENV !== 'test' &&
+      (process.env.DB_SSL === 'true' || (process.env.DATABASE_URL || '').includes('sslmode=require')),
+    sslRejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
   },
 
   keycloak: {
     url: process.env.KEYCLOAK_URL || 'http://localhost:8080',
+    publicUrl: (process.env.KEYCLOAK_PUBLIC_URL || process.env.KEYCLOAK_URL || 'http://localhost:8080').replace(/\/+$/, ''),
     realm: process.env.KEYCLOAK_REALM || 'ds-2026-realm',
     clientId: process.env.KEYCLOAK_CLIENT_ID || 'grupo-08',
+    frontClientId: process.env.KEYCLOAK_FRONT_CLIENT_ID || 'm9-front',
     clientSecret: process.env.KEYCLOAK_CLIENT_SECRET || '',
     issuer: process.env.KEYCLOAK_ISSUER || 'http://localhost:8080/realms/ds-2026-realm',
     tokenUri:

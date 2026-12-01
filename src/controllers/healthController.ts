@@ -2,8 +2,13 @@ import { Request, Response } from 'express';
 import { db } from '../config/database';
 import { redisClient } from '../config/redis';
 import { rabbitClient } from '../config/rabbitmq';
+import { config } from '../config/env';
 
 export const healthCheck = async (_req: Request, res: Response): Promise<void> => {
+  if (!rabbitClient.isAvailable()) {
+    await rabbitClient.ensureConnected().catch(() => false);
+  }
+
   try {
     await db.query('SELECT 1');
     res.status(200).json({
@@ -25,4 +30,18 @@ export const healthCheck = async (_req: Request, res: Response): Promise<void> =
       rabbitmq: rabbitClient.isAvailable() ? 'connected' : 'offline'
     });
   }
+};
+
+/**
+ * Expone únicamente configuración pública no sensible para que el frontend
+ * conecte con Keycloak (OIDC + PKCE) sin hardcodear URLs (RNF-06 / RNF-15).
+ */
+export const publicConfig = (_req: Request, res: Response): void => {
+  res.status(200).json({
+    keycloakUrl: config.keycloak.publicUrl,
+    keycloakRealm: config.keycloak.realm,
+    keycloakFrontClientId: config.keycloak.frontClientId,
+    anticipationMinMinutes: config.anticipation.minMinutes,
+    freeCancellationMinutes: config.anticipation.freeCancellationMinutes
+  });
 };

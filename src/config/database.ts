@@ -99,7 +99,10 @@ export const pool = new Pool({
         password: config.database.password,
         database: config.database.database
       }),
-  connectionTimeoutMillis: process.env.NODE_ENV === 'test' ? 300 : 2000
+  ...(config.database.ssl
+    ? { ssl: { rejectUnauthorized: config.database.sslRejectUnauthorized } }
+    : {}),
+  connectionTimeoutMillis: process.env.NODE_ENV === 'test' ? 300 : 5000
 });
 
 pool.on('error', (err) => {

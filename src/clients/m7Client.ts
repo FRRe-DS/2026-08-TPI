@@ -191,6 +191,26 @@ export class M7Client {
       };
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
+      // Alineado con contrato M7 y G9: 409 (ya existía cargo para la reserva) y 422 (regla activa con cargo 0)
+      // no bloquean la cancelación de la reserva.
+      if (status === 409) {
+        return {
+          reserva_id: data.reserva_id,
+          cargo_aplicado: 0,
+          moneda: 'ARS',
+          estado_financiero: 'CARGO_APLICADO',
+          detalle: 'Cargo por cancelación ya registrado previamente en M7 (409 idempotente).'
+        };
+      }
+      if (status === 422) {
+        return {
+          reserva_id: data.reserva_id,
+          cargo_aplicado: 0,
+          moneda: 'ARS',
+          estado_financiero: 'SIN_CARGO',
+          detalle: 'La regla activa de M7 no define cargo por cancelación para este vehículo (422).'
+        };
+      }
       if (status && status >= 400 && status < 500) {
         throw new AppError({
           status,

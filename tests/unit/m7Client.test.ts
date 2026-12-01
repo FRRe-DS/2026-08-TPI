@@ -194,6 +194,29 @@ describe('M7Client - Pruebas Unitarias de Tarifas y Cancelación Financiera', ()
         })
       );
     });
+
+    it('debe tolerar HTTP 409 (cargo ya registrado) y HTTP 422 (regla sin cargo) sin bloquear la cancelación', async () => {
+      config.services.useExternalMocks = false;
+
+      const err409 = Object.assign(new Error('HTTP 409'), { status: 409 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValueOnce(err409);
+      const res409 = await M7Client.procesarCancelacion({
+        ...validCancelPayload,
+        cancelacion_tardia: true,
+        minutos_anticipacion: 10
+      });
+      expect(res409.estado_financiero).toBe('CARGO_APLICADO');
+
+      const err422 = Object.assign(new Error('HTTP 422'), { status: 422 });
+      jest.spyOn(HttpClient, 'request').mockRejectedValueOnce(err422);
+      const res422 = await M7Client.procesarCancelacion({
+        ...validCancelPayload,
+        cancelacion_tardia: true,
+        minutos_anticipacion: 10
+      });
+      expect(res422.estado_financiero).toBe('SIN_CARGO');
+      expect(res422.cargo_aplicado).toBe(0);
+    });
   });
 });
 

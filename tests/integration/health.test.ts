@@ -30,6 +30,16 @@ describe('Health and Documentation Endpoints', () => {
     expect(res.text).toContain('M9 Reservas');
   });
 
+  it('GET /config debe retornar configuración pública OIDC sin exponer secretos', async () => {
+    const res = await request(app).get('/config');
+    expect(res.status).toBe(200);
+    expect(res.body.keycloakRealm).toBeDefined();
+    expect(res.body.keycloakFrontClientId).toBeDefined();
+    expect(res.body.keycloakUrl).toBeDefined();
+    expect(res.body.clientSecret).toBeUndefined();
+    expect(res.body.keycloakClientSecret).toBeUndefined();
+  });
+
   it('Ruta inexistente debe retornar formato de error 404', async () => {
     const res = await request(app).get('/ruta-inexistente-xyz');
     expect(res.status).toBe(404);

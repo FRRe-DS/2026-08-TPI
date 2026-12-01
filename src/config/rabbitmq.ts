@@ -8,6 +8,25 @@ export class RabbitMQManager {
   private connecting = false;
   private connected = false;
   private hasWarned = false;
+  private lastFailedAttemptAt = 0;
+
+  /**
+   * Intenta reconectar con un cooldown corto (3s) cuando RabbitMQ estuvo caído y vuelve a estar disponible.
+   */
+  public async ensureConnected(): Promise<boolean> {
+    if (this.connected && this.channel) return true;
+    if (config.nodeEnv === 'test' && process.env.TEST_REAL_RABBITMQ !== 'true') {
+      return false;
+    }
+    if (Date.now() - this.lastFailedAttemptAt < 3000) {
+      return false;
+    }
+    const ok = await this.connect();
+    if (!ok) {
+      this.lastFailedAttemptAt = Date.now();
+    }
+    return ok;
+  }
 
   public async connect(): Promise<boolean> {
     if (this.connected && this.channel) return true;

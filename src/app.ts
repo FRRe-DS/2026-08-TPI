@@ -13,13 +13,18 @@ export const createApp = (): Application => {
   const app = express();
 
   app.disable('x-powered-by');
+  // Permite reconocer HTTPS detrás de proxies cloud (Render, Railway, Fly.io, Azure)
+  app.set('trust proxy', 1);
 
   // Encabezados básicos de seguridad HTTP (RNF-12)
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-XSS-Protection', '0');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 
