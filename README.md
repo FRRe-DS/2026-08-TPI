@@ -2,6 +2,8 @@
 **Trabajo Práctico Integrador (TP1, TP2 y TP3) — Desarrollo de Software — UTN FRRe 2026**  
 **Grupo 8**
 
+🌐 **Deploy Cloud en vivo (Render + Neon TLS):** [App & Consola QA](https://two026-08-tpi-m9-reservas.onrender.com/) · [Healthcheck (`/health`)](https://two026-08-tpi-m9-reservas.onrender.com/health) · [Swagger UI (`/docs`)](https://two026-08-tpi-m9-reservas.onrender.com/docs)
+
 ---
 
 ## 📋 Descripción del Proyecto
@@ -84,9 +86,9 @@ flowchart LR
 
 ### Entorno Cloud en Producción (Render + Neon PostgreSQL TLS)
 
-- **Aplicación + Frontend Web (`Vista Cliente` / `Consola QA`):** `https://two026-08-tpi-m9-reservas.onrender.com/`
-- **Healthcheck (`HTTP 200`, `database: "connected"`):** `https://two026-08-tpi-m9-reservas.onrender.com/health`
-- **Documentación Swagger UI:** `https://two026-08-tpi-m9-reservas.onrender.com/docs`
+- **Aplicación + Frontend Web (`Vista Cliente` / `Consola QA`):** [https://two026-08-tpi-m9-reservas.onrender.com/](https://two026-08-tpi-m9-reservas.onrender.com/)
+- **Healthcheck (`HTTP 200`, `database: "connected"`):** [https://two026-08-tpi-m9-reservas.onrender.com/health](https://two026-08-tpi-m9-reservas.onrender.com/health)
+- **Documentación Swagger UI:** [https://two026-08-tpi-m9-reservas.onrender.com/docs](https://two026-08-tpi-m9-reservas.onrender.com/docs)
 
 > Desplegado usando la imagen Docker construida desde este repositorio ([`Dockerfile`](./Dockerfile) / `ghcr.io/frre-ds/m9_g8:latest`) en **Render Free** (HTTPS + header `Strict-Transport-Security` HSTS automático detrás de `trust proxy`) conectado a **Neon PostgreSQL gestionado** (`DB_SSL=true` / `sslmode=require`, creando automáticamente las tablas mediante `db.initDb()`).  
 > En producción mantiene validación estricta de JWT `RS256` contra Keycloak (M1) vía JWKS sin bypasses (`/reservas` sin token responde `401`). Para la integración completa con los demás módulos locales y Grafana se ejecuta **exactamente la misma imagen Docker** cambiando únicamente variables de entorno.
