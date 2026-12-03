@@ -40,6 +40,7 @@ flowchart LR
   - Tokens M2M salientes vía **OAuth2 `client_credentials`** (`src/clients/serviceToken.ts`).
   - Control RBAC con mínimo privilegio para service accounts `*-be`, protección anti-IDOR, `trust proxy`, HSTS tras TLS y encabezados HTTP seguros.
 - **Resiliencia (`RNF-13`):** Circuit Breakers independientes por servicio (`opossum`), timeouts con `AbortController` y backoff exponencial.
+- **Observabilidad (`RNF-14` / `RNF-19`):** Instrumentación OpenTelemetry (`src/telemetry/sdk.ts`, `src/telemetry/metrics.ts`), propagación y trazabilidad `X-Request-Id`, logging JSON estructurado y dashboard de Grafana (`observability/m9-dashboard.json`).
 - **Interfaz Web Responsiva (`RNF-15`):** Servida en `GET /` desde `public/` con dos modos:
   - **Vista Cliente:** flujo simple para programar, reprogramar, cancelar y ver historial de viajes, con login **Keycloak OIDC PKCE S256** configurado dinámicamente vía `GET /config` (más pegado manual de JWT para pruebas).
   - **Consola QA:** inspección de headers (`X-Request-Id`, `Location`, paginación `DS-04`), pruebas de idempotencia (`200`/`409`), concurrencia paralela (`⚡ 2x Cancelar`, `⚡ 2x Activar`) y simulador de webhook M5.
@@ -79,7 +80,18 @@ flowchart LR
 
 ---
 
-## ☁️ Preparación para Despliegue Cloud (`RNF-18` / `RNF-12`)
+## ☁️ Despliegue Cloud en Vivo y Preparación Cloud (`RNF-18` / `RNF-12`)
+
+### Entorno Cloud en Producción (Render + Neon PostgreSQL TLS)
+
+- **Aplicación + Frontend Web (`Vista Cliente` / `Consola QA`):** `https://two026-08-tpi-m9-reservas.onrender.com/`
+- **Healthcheck (`HTTP 200`, `database: "connected"`):** `https://two026-08-tpi-m9-reservas.onrender.com/health`
+- **Documentación Swagger UI:** `https://two026-08-tpi-m9-reservas.onrender.com/docs`
+
+> Desplegado usando la imagen Docker construida desde este repositorio ([`Dockerfile`](./Dockerfile) / `ghcr.io/frre-ds/m9_g8:latest`) en **Render Free** (HTTPS + header `Strict-Transport-Security` HSTS automático detrás de `trust proxy`) conectado a **Neon PostgreSQL gestionado** (`DB_SSL=true` / `sslmode=require`, creando automáticamente las tablas mediante `db.initDb()`).  
+> En producción mantiene validación estricta de JWT `RS256` contra Keycloak (M1) vía JWKS sin bypasses (`/reservas` sin token responde `401`). Para la integración completa con los demás módulos locales y Grafana se ejecuta **exactamente la misma imagen Docker** cambiando únicamente variables de entorno.
+
+### Variables de Entorno Cloud
 
 El servicio se ejecuta sin cambios de código en entornos locales o cloud configurando variables de entorno externas (ver [.env.example](./.env.example)):
 
